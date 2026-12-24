@@ -1,11 +1,12 @@
 """Parse and dispatch interactive shell commands."""
 from __future__ import annotations
 
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 import shlex
-from typing import Any, Callable
+from typing import Any
 
-from frxxv.shell import basic_edits, boundary, doppler, help, mask, prod_nav
+from frxxv.shell import help
 
 
 class CommandParseError(ValueError):
@@ -26,27 +27,22 @@ class ShellParser:
 
     ATTACHED_ARGUMENT_COMMANDS = ("+", "-", "n")
 
-    def parse(self, raw_command: str) -> ParsedCommand:
+    def parse(self, raw_command: str, available: Collection[str]) -> ParsedCommand:
         text = raw_command.strip()
         text = text.lstrip(":").strip()
 
         if not text:
             return ParsedCommand(name="", args=(), text="")
 
-        for name in self.ATTACHED_ARGUMENT_COMMANDS:
-            if text.startswith(name):
-                return ParsedCommand(
-                    name=name,
-                    args=self._split(text[len(name):].strip()),
-                    text=text,
-                )
-
-        tokens = self._split(text)
-        return ParsedCommand(
-            name=tokens[0],
-            args=tokens[1:],
-            text=text,
-        )
+        name, *args = self._split(text)
+        if name not in available:
+            for prefix in self.ATTACHED_ARGUMENT_COMMANDS:
+                if prefix not in available or not name.startswith(prefix):
+                    continue
+                value = name[len(prefix):]
+                if not prefix.isalpha() or value.lstrip("+-").isdecimal():
+                    return ParsedCommand(prefix, (value, *args), text)
+        return ParsedCommand(name, tuple(args), text)
 
     @staticmethod
     def _split(text: str) -> tuple[str, ...]:
@@ -59,6 +55,25 @@ class ShellParser:
 
 
 PARSER = ShellParser()
+FRAME_ACTIONS = frozenset({"q", "widen", "shrink"})
+FRAME_COMMANDS = FRAME_ACTIONS | {"help"}
+CommandHandler = Callable[[Any, Any, Any, ParsedCommand], None]
+
+
+def with_arguments(handler, *prefix_args) -> CommandHandler:
+    """Adapt handlers that take only the command arguments."""
+    def dispatch(state, interactions, output, command):
+        handler(state, interactions, output, *prefix_args, *command.args)
+
+    return dispatch
+
+
+def with_name(handler) -> CommandHandler:
+    """Adapt handlers that also take the command or alias that matched."""
+    def dispatch(state, interactions, output, command):
+        handler(state, interactions, output, command.name, *command.args)
+
+    return dispatch
 
 
 def execute(
@@ -66,96 +81,24 @@ def execute(
     interaction_manager,
     shell_output: Any,
     raw_command: str,
-    window_executor: Callable | None = None,
+    commands: Mapping[str, CommandHandler],
+    data_window_type: str,
 ) -> ParsedCommand | None:
     """Parse and dispatch a command, returning commands owned by the window."""
+    available = FRAME_COMMANDS.union(commands) & help.available_commands(data_window_type)
     try:
-        command = PARSER.parse(raw_command)
+        command = PARSER.parse(raw_command, available)
     except CommandParseError as error:
         shell_output.emit(f"Could not parse command: {error}", 1)
         return None
 
-    if command.name == "help":
-        help.execute(shell_output, *command.args)
-        return None
-
-    if command.name == "bnd":
-        boundary.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return None
-
-    if command.name == "mask":
-        mask.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return None
-
-    if command.name in ("lp", "p", "lock"):
-        prod_nav.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return None
-
-    if command.name in doppler.COMMANDS:
-        doppler.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return None
-
-    if command.name in (
-        "copy",
-        "copyall",
-        "set",
-        "del",
-        "delall",
-        "undo",
-        "undoall",
-        "redo",
-        "redoall",
-        "edits",
-        "sedits",
-        "sweepedits",
-        "pedits",
-        "rmedits",
-    ):
-        basic_edits.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return None
-
-    # Window lifecycle commands remain owned by DataWindow.
-    if command.name in ("q", "widen", "shrink"):
+    if command.name not in available:
+        if command.name:
+            shell_output.emit(f"Unknown command: {command.text}", 1)
+    elif command.name in FRAME_ACTIONS:
         return command
-
-    if window_executor is not None and window_executor(
-        app_state,
-        interaction_manager,
-        shell_output,
-        command,
-    ):
-        return None
-
-    shell_output.emit(
-        f"Not an editor command: {command.text or '<empty>'}",
-        1,
-    )
+    elif command.name == "help":
+        help.execute(shell_output, *command.args, available=available, data_window_type=data_window_type)
+    else:
+        commands[command.name](app_state, interaction_manager, shell_output, command)
     return None

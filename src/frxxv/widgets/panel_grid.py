@@ -1,5 +1,5 @@
 """
-Grid container managing the 4 persistent PanelFrames.
+Grid container managing the window's persistent PanelFrames.
 
 Handles layout switching (show/hide + reposition) and replot orchestration
 via user-supplied factory callbacks.
@@ -12,8 +12,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QWidget, QGridLayout, QApplication
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
-from frxxv.config import LAYOUTS, NUM_PANELS, MIN_PANEL_HEIGHT_INCHES, MIN_PANEL_WIDTH_INCHES
-from frxxv.state import AppState, PanelState
+from frxxv.config import LAYOUTS, MIN_PANEL_HEIGHT_INCHES, MIN_PANEL_WIDTH_INCHES
+from frxxv.state import WindowState
 from frxxv.controllers.panel_lims_controller import PanelLimsController
 from frxxv.widgets.panel_frame import PanelFrame
 
@@ -32,7 +32,7 @@ UpdateFactory = Callable[..., bool]
 class PanelGrid(QWidget):
     def __init__(
         self,
-        state: AppState,
+        state: WindowState,
         geometry_alignment_toggle: Callable[[], None] | None = None,
         parent=None,
     ):
@@ -51,7 +51,7 @@ class PanelGrid(QWidget):
 
         # Create all panels once — they persist across layout changes
         self.panels: list[PanelFrame] = [
-            PanelFrame(i, self.state, self.lims, self) for i in range(NUM_PANELS)
+            PanelFrame(i, self.state, self.lims, self) for i in range(len(self.state.panels))
         ]
 
         # Wire state signals

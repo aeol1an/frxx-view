@@ -33,12 +33,11 @@ def main(argv=None):
         _run_app(args, starting_directory, backend, str(icon_path))
 
 
-def _run_app(args, starting_directory, backend, icon_path):
+def create_application(icon_path):
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from frxx.utils.pathUtils import getPlatform
-    from frxxv.state import AppState
 
     sys.argv[0] = "Frxx View"
     app = QApplication([sys.argv[0]])
@@ -78,7 +77,13 @@ def _run_app(args, starting_directory, backend, icon_path):
     app.setApplicationName("Frxx View")
     app.setApplicationDisplayName("Frxx View")
     app.setWindowIcon(QIcon(icon_path))
+    return app
 
+
+def _run_app(args, starting_directory, backend, icon_path):
+    from frxxv.state import AppState
+
+    app = create_application(icon_path)
     state = AppState(
         starting_directory,
         backend=backend,

@@ -6,6 +6,8 @@ python_sources = files(
     'help.py',
     'mask.py',
     'prod_nav.py',
+    'qc.py',
+    'qc_export.py',
     'shell.py',
 )
 

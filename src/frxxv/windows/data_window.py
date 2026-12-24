@@ -1,5 +1,6 @@
 """Top-level window for viewing and interacting with data."""
 import sys
+from collections.abc import Mapping
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -27,12 +28,10 @@ from frxxv.config import (
     FOREGROUND_COLOR,
     TITLE_BAR_COLOR,
     TITLE_BAR_TEXT_COLOR,
-    DEFAULT_LAYOUT,
     LAYOUTS,
 )
-from frxxv.state import AppState
-from frxxv.shell.shell import execute as execute_shell_command
-from frxxv.shell.moments import execute as execute_moment_command
+from frxxv.state import WindowState
+from frxxv.shell.shell import CommandHandler, execute as execute_shell_command
 from frxxv.widgets.info_bar import InfoBar
 from frxxv.widgets.panel_grid import PanelGrid
 from frxxv.widgets.command_shell import CommandShell
@@ -53,16 +52,21 @@ class DataWindow(QMainWindow):
     def __init__(
         self,
         title: str,
-        state: AppState,
+        state: WindowState,
         file_manager=None,
         shell_allowed: bool = True,
-        shell_command_executor=execute_moment_command,
         parent=None,
+        *,
+        shell_commands: Mapping[str, CommandHandler] | None = None,
+        data_window_type: str = "moments",
+        sweep_tools: bool = True,
     ):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.shell_allowed = shell_allowed
-        self.shell_command_executor = shell_command_executor
+        self.shell_commands = dict(shell_commands or {})
+        self.data_window_type = data_window_type
+        self.sweep_tools = sweep_tools
 
         # ── State ───────────────────────────────────────────────────
         self.state = state
@@ -70,20 +74,21 @@ class DataWindow(QMainWindow):
         self.plot_controller = self.state.plot_controller
 
         # ── Controllers ─────────────────────────────────────────────
-        self.file_manager = (
-            file_manager if file_manager is not None
-            else self.state.file_manager
-        )
-        self.edit_manager = EditManager(self)
-        self.product_manager = ProductManager(self)
-        self.key_router = KeyRouter(self.state, self.product_manager)
-        self.interactions = InteractionManager(self)
-
-        # Wire file navigation into the key router
-        self.key_router.register_global(
-            ACTION_PREV_FILE, lambda: self._navigate(-1))
-        self.key_router.register_global(
-            ACTION_NEXT_FILE, lambda: self._navigate(1))
+        self.key_router = None
+        self.interactions = None
+        if sweep_tools:
+            self.file_manager = (
+                file_manager if file_manager is not None
+                else self.state.file_manager
+            )
+            self.edit_manager = EditManager(self)
+            self.product_manager = ProductManager(self)
+            self.key_router = KeyRouter(self.state, self.product_manager)
+            self.interactions = InteractionManager(self)
+            self.key_router.register_global(
+                ACTION_PREV_FILE, lambda: self._navigate(-1))
+            self.key_router.register_global(
+                ACTION_NEXT_FILE, lambda: self._navigate(1))
 
         # ── UI ──────────────────────────────────────────────────────
         self._build_menu_bar()
@@ -96,7 +101,7 @@ class DataWindow(QMainWindow):
         if self.shell_allowed:
             self._shell_shortcut = QShortcut(QKeySequence(":"), self)
             self._shell_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-            self._shell_shortcut.activated.connect(self._show_shell)
+            self._shell_shortcut.activated.connect(self.show_shell)
 
         self.resize(512, 362)
         self._style_native_title_bar()
@@ -179,6 +184,9 @@ class DataWindow(QMainWindow):
             f"QMenu::item:selected {{ background-color: #454545; }}"
         )
 
+        if self.state.fixed_layout is not None:
+            return
+
         # View → Layout
         view_menu   = mb.addMenu("&View")
         layout_menu = view_menu.addMenu("Layout")
@@ -192,7 +200,7 @@ class DataWindow(QMainWindow):
             action.setCheckable(True)
             action.setActionGroup(group)
             action.setData(key)
-            if key == DEFAULT_LAYOUT:
+            if key == self.state.layout:
                 action.setChecked(True)
             action.triggered.connect(
                 lambda _checked, k=key: self._set_layout(k))
@@ -219,8 +227,9 @@ class DataWindow(QMainWindow):
         vbox.setContentsMargins(4, 4, 4, 4)
         vbox.setSpacing(4)
 
-        self.info_bar = InfoBar(self.state)
-        vbox.addWidget(self.info_bar)
+        if self.sweep_tools:
+            self.info_bar = InfoBar(self.state)
+            vbox.addWidget(self.info_bar)
 
         self._content_layout = QHBoxLayout()
         self._content_layout.setContentsMargins(0, 0, 0, 0)
@@ -285,7 +294,7 @@ class DataWindow(QMainWindow):
 
     # ── Command shell ───────────────────────────────────────────────
 
-    def _show_shell(self):
+    def show_shell(self):
         if self.shell is None or self.shell_container is None:
             return
         if self._shell_animation is not None:
@@ -540,7 +549,8 @@ class DataWindow(QMainWindow):
             self.interactions,
             self.shell_output,
             raw_command,
-            self.shell_command_executor,
+            self.shell_commands,
+            self.data_window_type,
         )
         if command is not None and command.name == "q":
             self._hide_shell()
@@ -580,5 +590,5 @@ class DataWindow(QMainWindow):
                 return
             super().keyPressEvent(event)
             return
-        if not self.key_router.handle(event):
+        if self.key_router is None or not self.key_router.handle(event):
             super().keyPressEvent(event)

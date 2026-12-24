@@ -30,11 +30,11 @@ from frxxv.config import (
     RESIZE_DEBOUNCE_MS,
     USER_CONFIG,
 )
-from frxxv.state import PanelState, AppState
+from frxxv.state import WindowState
 from frxxv.controllers.panel_lims_controller import PanelLimsController
 
 class PanelFrame(QFrame):
-    def __init__(self, index: int, state: AppState, lims: PanelLimsController, parent=None):
+    def __init__(self, index: int, state: WindowState, lims: PanelLimsController, parent=None):
         super().__init__(parent)
         self.index = index
         self.appstate = state
@@ -42,8 +42,7 @@ class PanelFrame(QFrame):
         self.lims = lims
         self.canvas: FigureCanvasQTAgg | None = None
         self.toolbar: NavigationToolbar2QT | None = None
-        self._scroll_callback: int | None = None
-        self._double_click_callback: int | None = None
+        self._mouse_callbacks: list[int] = []
         self._axes = None
         self._axes_callbacks: list[int] = []
 
@@ -256,13 +255,9 @@ class PanelFrame(QFrame):
             self._axes = None
             self._axes_callbacks = []
 
-            if self._scroll_callback is not None:
-                self.canvas.mpl_disconnect(self._scroll_callback)
-                self._scroll_callback = None
-
-            if self._double_click_callback is not None:
-                self.canvas.mpl_disconnect(self._double_click_callback)
-                self._double_click_callback = None
+            for callback in self._mouse_callbacks:
+                self.canvas.mpl_disconnect(callback)
+            self._mouse_callbacks.clear()
 
             if self.toolbar is not None:
                 self.toolbar.hide()
@@ -318,21 +313,22 @@ class PanelFrame(QFrame):
         ps.w = self.canvas.width()
         ps.h = self.canvas.height()
 
-        self._scroll_callback = self.canvas.mpl_connect(
-            'scroll_event', self._handle_zoom
-        )
-        self._double_click_callback = self.canvas.mpl_connect(
-            'button_press_event', self._handle_double_click
-        )
+        self._mouse_callbacks.append(self.canvas.mpl_connect(
+            'button_press_event', ps.double_click_handler or self._handle_double_click
+        ))
 
         class NoPanCursorToolbar(NavigationToolbar2QT):
             def _update_cursor(self, event):
                 if self._last_cursor != Cursors.POINTER:
                     self.canvas.set_cursor(Cursors.POINTER) #type: ignore
                     self._last_cursor = Cursors.POINTER
-        self.toolbar = NoPanCursorToolbar(self.canvas, self)
-        self.toolbar.hide()
-        self.toolbar.pan()
+        if ps.connect_navigation is not None:
+            self._mouse_callbacks.extend(ps.connect_navigation(self.canvas))
+        else:
+            self._mouse_callbacks.append(self.canvas.mpl_connect('scroll_event', self._handle_zoom))
+            self.toolbar = NoPanCursorToolbar(self.canvas, self)
+            self.toolbar.hide()
+            self.toolbar.pan()
 
         self.lims.register_axes(self, self.canvas, ps.ax)
         self._axes = ps.ax
@@ -358,6 +354,9 @@ class PanelFrame(QFrame):
         if self.canvas is None:
             return
         ps = self.state
+        # Plots with custom navigation manage their own data limits.
+        if ps.connect_navigation is not None:
+            return
         if ps.ax is None or ps.xlim is None or ps.ylim is None or ps.w is None or ps.h is None:
             return
 

@@ -1,11 +1,13 @@
 """Display concise help for interactive shell commands."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 
 COMMANDS = {
     "Command shell": {
+        "data_window_type": "all",
         "cmds": (
             (
                 ":help",
@@ -41,9 +43,67 @@ COMMANDS = {
                 'Narrows the command shell by one step.',
             ),
         ),
-        "data_window_type": "all",
+    },
+    "IQ sweep markers": {
+        "data_window_type": "qc",
+        "cmds": (
+            (
+                ":newsweep", "mark the start of a sweep",
+                "Double-click the first pulse of a new sweep. A new start "
+                "also closes any open sweep on the preceding pulse. A "
+                "boundary cannot split a bad-pulse range. Repeat "
+                ":newsweep to turn off the mode.",
+            ),
+            (
+                ":endsweep", "mark the end of a sweep",
+                "Double-click the last pulse to include in each active sweep. "
+                "A boundary cannot split a bad-pulse range. Repeat :endsweep "
+                "to turn off the mode.",
+            ),
+            (
+                ":newvol", "toggle a new volume at a sweep start",
+                "Double-click a green sweep start to mark it blue as the first "
+                "sweep of a volume. Double-click a blue marker to restore it "
+                "to green. Repeat :newvol to turn off the mode.",
+            ),
+            (
+                ":write", "write the marked IQ sweeps and close the window",
+                "The final sweep needs an explicit :endsweep marker. Writes one "
+                "header-only frxx IQ file per marked sweep to --dest. Red "
+                "ranges are saved as invalid pulses in the IQ mask.",
+            ),
+            (
+                ":bad", "mark a bad-pulse range",
+                "Double-click both endpoints of one range in the same sweep. "
+                "Both pulses are included. Run :bad again to mark another range.",
+            ),
+            (
+                ":taz", "start sweeps at azimuth crossings",
+                "Usage: :taz AZIMUTH\n"
+                "Enter an angle in degrees. A sweep starts on the later pulse "
+                "of each crossing in either direction.",
+            ),
+            (
+                ":fb", "mark the original file boundaries",
+                "Add a sweep start on each file's first pulse and a sweep end "
+                "on its last pulse.",
+            ),
+            (
+                ":fbanchor", "toggle snapping to the original file boundaries",
+                "While enabled, :newsweep snaps to the nearest file start and "
+                ":endsweep snaps to the nearest file end. The setting stays on "
+                "when you switch modes. Repeat :fbanchor to turn it off.",
+            ),
+            (
+                ":del", "remove the nearest marker",
+                "Double-click near a marker to remove that line. A bad-pulse "
+                "range needs both of its red markers. A sweep end needs a "
+                "preceding start. Repeat :del to turn off the mode.",
+            ),
+        ),
     },
     "Navigation": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":+",
@@ -111,9 +171,9 @@ COMMANDS = {
                 'asterisk marks the current file.',
             ),
         ),
-        "data_window_type": "moments",
     },
     "Products": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":lp",
@@ -155,9 +215,9 @@ COMMANDS = {
                 'VMIN and VMAX.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Doppler information": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":prf",
@@ -218,9 +278,9 @@ COMMANDS = {
                 'in meters per second. The two commands are aliases.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Double-click tools": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":vals",
@@ -260,9 +320,9 @@ COMMANDS = {
                 'containing a double-clicked gate.',
             ),
         ),
-        "data_window_type": "moments",
     },
     "Product editing": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":copy",
@@ -303,9 +363,9 @@ COMMANDS = {
                 'FIELD is the product name in the file itself.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Value editing": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":set",
@@ -318,9 +378,9 @@ COMMANDS = {
                 'is required.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Edit history": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":edits",
@@ -400,9 +460,9 @@ COMMANDS = {
                 'sweep. FIELD is required.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Selections": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":bnd",
@@ -425,9 +485,9 @@ COMMANDS = {
                 'selection mask on every panel. This changes only the display.',
             ),
         ),
-        "data_window_type": "all",
     },
     "Moment Value Editing": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":fu, :forced_unfolding",
@@ -442,9 +502,9 @@ COMMANDS = {
                 'required. The two commands are aliases.',
             ),
         ),
-        "data_window_type": "moments",
     },
     "Figure export": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":savefig",
@@ -460,9 +520,9 @@ COMMANDS = {
                 'required when either interval is provided.',
             ),
         ),
-        "data_window_type": "moments",
     },
     "File output": {
+        "data_window_type": "moments",
         "cmds": (
             (
                 ":w, :write",
@@ -500,44 +560,64 @@ COMMANDS = {
                 'aliases.',
             ),
         ),
-        "data_window_type": "moments",
     },
 }
 
 
-def detailed_help(requested: str) -> str | None:
+def _command_names(label: str) -> tuple[str, ...]:
+    return tuple(alias.strip().removeprefix(":").casefold() for alias in label.split(","))
+
+
+def available_commands(data_window_type: str) -> set[str]:
+    """Return the documented command names and aliases for a window type."""
+    return {
+        name
+        for _, section in _sections(data_window_type)
+        for label, *_ in section["cmds"]
+        for name in _command_names(label)
+    }
+
+
+def _sections(data_window_type: str | None):
+    for title, section in COMMANDS.items():
+        if data_window_type is None or section["data_window_type"] in ("all", data_window_type):
+            yield title, section
+
+
+def detailed_help(requested: str, data_window_type: str | None = None) -> str | None:
     """Return detailed help for a command when it has been documented."""
     requested = requested.removeprefix(":").casefold()
-    for section in COMMANDS.values():
+    for _, section in _sections(data_window_type):
         for command in section["cmds"]:
-            aliases = (
-                alias.strip().removeprefix(":").casefold()
-                for alias in command[0].split(",")
-            )
-            if requested in aliases:
+            if requested in _command_names(command[0]):
                 return command[2] if len(command) == 3 else None
     return None
 
 
-def execute(shell_output: Any, *args: str):
+def execute(shell_output: Any, *args: str, available: Collection[str], data_window_type: str):
     """List the commands understood by the interactive shell."""
     if args:
         if len(args) > 1:
             shell_output.emit(":help accepts at most one command", 1)
             return
-        command_help = detailed_help(args[0])
+        requested = args[0].removeprefix(":").casefold()
+        command_help = detailed_help(requested, data_window_type) if requested in available else None
         if command_help is None:
-            requested = args[0].removeprefix(":")
             shell_output.emit(f"No help found for :{requested}", 1)
             return
         shell_output.emit(command_help, 0)
         return
 
     lines = ["Available commands:"]
-    for title, section in COMMANDS.items():
-        lines.extend(("", f"{title}:"))
-        for command, description, *_details in section["cmds"]:
-            lines.extend((f"  {command}", f"    {description}"))
+    for title, section in _sections(data_window_type):
+        entries = []
+        for label, description, *_details in section["cmds"]:
+            names = [name for name in _command_names(label) if name in available]
+            if names:
+                aliases = ", ".join(f":{name}" for name in names)
+                entries.extend((f"  {aliases}", f"    {description}"))
+        if entries:
+            lines.extend(("", f"{title}:", *entries))
     lines.extend(
         (
             "",

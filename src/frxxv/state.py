@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from PySide6.QtCore import QObject, Signal
 
-from frxxv.config import DEFAULT_LAYOUT, NUM_PANELS
+from frxxv.config import DEFAULT_LAYOUT, LAYOUTS, NUM_PANELS
 from frxxv.ingest.file_ingestible import FileIngestible
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ class ProductSpec:
 
 @dataclass
 class PanelState:
-    """Per-panel mutable state.  Always NUM_PANELS of these in AppState.panels."""
+    """Per-panel mutable state."""
     #Set prior to factory creation
     product: Optional[ProductSpec] = None
 
@@ -53,6 +53,8 @@ class PanelState:
     xlim: Optional[Tuple[float, float]] = None
     ylim: Optional[Tuple[float, float]] = None
     updater: Optional[Callable] = None
+    connect_navigation: Optional[Callable] = None
+    double_click_handler: Optional[Callable] = None
 
     #set after factory to handle resizes
     w: int | None = None
@@ -60,29 +62,28 @@ class PanelState:
     
 
 
-class AppState(QObject):
+class WindowState(QObject):
     # ── Signals ─────────────────────────────────────────────────────
     layout_changed      = Signal(str)     # new layout key
     selection_changed   = Signal(object)  # Optional[int]
     scan_changed        = Signal()        # new scan data loaded
     panel_field_changed = Signal(int)     # index of panel whose field changed
     panel_double_clicked = Signal(dict)   # nearest gate information
-    type: str       = ""
 
     def __init__(
         self,
         starting_directory: Path,
-        initial_index: int = 0,
-        backend: str = "cfradial",
+        *,
+        fixed_layout: str | None = None,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
         self.starting_directory = starting_directory.expanduser().resolve()
-        self.backend = backend
-        self._layout: str = DEFAULT_LAYOUT
+        self.fixed_layout = fixed_layout
+        self._layout = fixed_layout or DEFAULT_LAYOUT
         self._selected: Optional[int] = None
-        self.panels: List[PanelState] = [PanelState() for _ in range(NUM_PANELS)]
-        self.type = "ppi"
+        panel_count = len(LAYOUTS[fixed_layout]) if fixed_layout else NUM_PANELS
+        self.panels: List[PanelState] = [PanelState() for _ in range(panel_count)]
 
         self.scan_metadata: Dict[str, str] = {
             "instrument_name": "",
@@ -90,25 +91,62 @@ class AppState(QObject):
             "target_angle": "",
         }
 
+        from frxxv.controllers.plot_controller import PlotController
+
+        self.plot_controller = PlotController(self)
+
+    @property
+    def layout(self) -> str:
+        return self._layout
+
+    @layout.setter
+    def layout(self, value: str):
+        if self.fixed_layout is None and value != self._layout:
+            self._layout = value
+            self.layout_changed.emit(value)
+
+    @property
+    def selected(self) -> Optional[int]:
+        return self._selected
+
+    @selected.setter
+    def selected(self, value: Optional[int]):
+        if value != self._selected:
+            self._selected = value
+            self.selection_changed.emit(value)
+
+
+class AppState(WindowState):
+    def __init__(
+        self,
+        starting_directory: Path,
+        initial_index: int = 0,
+        backend: str = "cfradial",
+        parent: QObject | None = None,
+    ):
+        super().__init__(starting_directory, parent=parent)
+        self.backend = backend
+        self.type = "ppi"
+
         # Import locally because these application objects all depend on
         # AppState. AppState owns their construction and lifetime.
         from frxxv.controllers.file_manager import FileManager
-        from frxxv.controllers.plot_controller import PlotController
         from frxxv.ingest.registry import create_case
         from frxxv.plotting.ppi import ppi_factory
+        from frxxv.shell.moments import COMMANDS
         from frxxv.windows.data_window import DataWindow
 
         self.case: "CaseIngest" = create_case(
             backend,
             self.starting_directory,
         )
-        self.plot_controller = PlotController(self)
         self.file_manager: "FileManager" = FileManager(self, self)
         self.file_manager.set_case(self.case, initial_index=initial_index)
 
         self.main_window: "DataWindow" = DataWindow(
             "Frxx View",
             state=self,
+            shell_commands=COMMANDS,
         )
 
         for i, panel in enumerate(self.main_window.panel_grid.panels):
@@ -126,25 +164,3 @@ class AppState(QObject):
     def scan_data(self) -> Optional[FileIngestible]:
         """Expose the active case's current file data for convenience."""
         return self.case.data
-
-    # ── layout property ─────────────────────────────────────────────
-    @property
-    def layout(self) -> str:
-        return self._layout
-
-    @layout.setter
-    def layout(self, value: str):
-        if value != self._layout:
-            self._layout = value
-            self.layout_changed.emit(value)
-
-    # ── selected property ───────────────────────────────────────────
-    @property
-    def selected(self) -> Optional[int]:
-        return self._selected
-
-    @selected.setter
-    def selected(self, value: Optional[int]):
-        if value != self._selected:
-            self._selected = value
-            self.selection_changed.emit(value)

@@ -1,94 +1,35 @@
-"""Shell commands that operate on radar moments."""
+"""Command catalog for the radar moments window."""
 
+from frxxv.shell import basic_edits, boundary, doppler, mask, prod_nav
 from frxxv.shell.moments import dealias, nav, savefig, vals, write
+from frxxv.shell.shell import with_arguments, with_name
 
 
-def execute(app_state, interaction_manager, shell_output, command) -> bool:
-    """Dispatch a parsed command belonging to a moments data window."""
-    if command.name in ("+", "-"):
-        direction = 1 if command.name == "+" else -1
-        nav.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            direction,
-            *command.args,
-        )
-        return True
+COMMANDS = {
+    # Sweep and file navigation
+    "+": with_arguments(nav.execute, 1),
+    "-": with_arguments(nav.execute, -1),
+    **dict.fromkeys(("begin", "end", "n", "ls", "le"), with_name(nav.execute)),
 
-    if command.name in ("begin", "end", "n", "ls", "le"):
-        nav.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return True
+    # Field selection, measurements, and overlays
+    **dict.fromkeys(("lp", "p", "lock"), with_name(prod_nav.execute)),
+    **dict.fromkeys(doppler.COMMANDS, with_name(doppler.execute)),
+    "bnd": with_arguments(boundary.execute),
+    "mask": with_arguments(mask.execute),
+    "vals": with_arguments(vals.execute),
+    "coords": with_arguments(vals.execute_coords),
+    "raytime": with_arguments(vals.execute_raytime),
+    "center": with_arguments(vals.execute_center),
 
-    if command.name == "vals":
-        vals.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return True
+    # Product and value editing
+    **dict.fromkeys((
+        "copy", "copyall", "set", "del", "delall",
+        "undo", "undoall", "redo", "redoall",
+        "edits", "sedits", "sweepedits", "pedits", "rmedits",
+    ), with_name(basic_edits.execute)),
+    **dict.fromkeys(dealias.COMMANDS, with_name(dealias.execute)),
 
-    if command.name == "coords":
-        vals.execute_coords(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return True
-
-    if command.name == "raytime":
-        vals.execute_raytime(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return True
-
-    if command.name == "center":
-        vals.execute_center(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return True
-
-    if command.name in dealias.COMMANDS:
-        dealias.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return True
-
-    if command.name in write.COMMANDS:
-        write.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            command.name,
-            *command.args,
-        )
-        return True
-
-    if command.name == "savefig":
-        savefig.execute(
-            app_state,
-            interaction_manager,
-            shell_output,
-            *command.args,
-        )
-        return True
-
-    return False
+    # Export
+    "savefig": with_arguments(savefig.execute),
+    **dict.fromkeys(write.COMMANDS, with_name(write.execute)),
+}

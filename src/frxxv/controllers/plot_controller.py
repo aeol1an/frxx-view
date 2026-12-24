@@ -11,6 +11,7 @@ from matplotlib.colors import to_rgba
 
 _ZORDER_BASES = {
     "plot": 20.0,
+    "vertical_lines": 20.0,
     "scatter": 30.0,
 }
 _COLOR_ORDER = ("green", "red", "black", "blue", "tab:pink")
@@ -71,6 +72,10 @@ class PlotController:
         """Add a scatter overlay to every panel and return its identifier."""
         return self.add("scatter", x, y, identifier=identifier, **style)
 
+    def vertical_lines(self, x, **style) -> str:
+        """Draw full-height vertical lines at data x coordinates."""
+        return self.add("vertical_lines", x, None, **style)
+
     def add(
         self,
         kind: str,
@@ -81,8 +86,8 @@ class PlotController:
         **style,
     ) -> str:
         """Store and render an overlay description."""
-        if kind not in ("plot", "scatter"):
-            raise ValueError("Overlay kind must be 'plot' or 'scatter'")
+        if kind not in _ZORDER_BASES:
+            raise ValueError(f"Unknown overlay kind {kind!r}")
 
         overlay_id = identifier or uuid4().hex
         if overlay_id in self._overlays:
@@ -183,6 +188,8 @@ class PlotController:
         try:
             if spec.kind == "plot":
                 artists = list(ax.plot(spec.x, spec.y, **spec.style))
+            elif spec.kind == "vertical_lines":
+                artists = [ax.vlines(spec.x, 0, 1, transform=ax.get_xaxis_transform(), **spec.style)]
             else:
                 artists = [ax.scatter(spec.x, spec.y, **spec.style)]
         finally:
@@ -219,8 +226,8 @@ class PlotController:
     def _default_zorder(self, kind: str, style: dict[str, Any]) -> float:
         """Return a stable default ordered by artist kind, size, then color."""
         base = _ZORDER_BASES[kind]
-        size_name = "linewidth" if kind == "plot" else "s"
-        default_size = 1.5 if kind == "plot" else 36.0
+        size_name = "s" if kind == "scatter" else "linewidth"
+        default_size = 36.0 if kind == "scatter" else 1.5
         size = _smallest_numeric(style.get(size_name, default_size), default_size)
         # Matplotlib scatter ``s`` is an area in points squared. Use its
         # linear dimension so point and line thickness receive comparable

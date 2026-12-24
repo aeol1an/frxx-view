@@ -5,7 +5,8 @@ python_sources = files(
     'args.py',
     'config.py',
     'main.py',
-    'state.py'
+    'qciq.py',
+    'state.py',
 )
 
 py.install_sources(
