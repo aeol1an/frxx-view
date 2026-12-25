@@ -207,6 +207,43 @@ def test_config_exports_spectra_defaults(app, capsys):
     assert set(config["spectra_products"]["PSDH"]) == set(config["products"]["DBZ"])
 
 
+def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from frxxv.pcolormesh.radial import RadialMeshDraw
+
+    fig = Figure(figsize=(2, 2), dpi=100)
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.add_axes((0, 0, 1, 1))
+    values = np.ones((2, 4096), dtype=np.float32)
+    mesh = ax.pcolormesh(np.arange(4097), np.arange(3), values, vmin=0, vmax=2)
+    ax.set_ylim(-2048, 2048)
+    drawer = RadialMeshDraw(mesh, np.arange(values.shape[1]))
+    mesh.draw = drawer
+
+    canvas.draw()
+    overview = drawer.display_mesh
+    assert overview.get_coordinates().shape[1] < mesh.get_coordinates().shape[1]
+
+    ax.set_xlim(1, 4097)
+    canvas.draw()
+    assert drawer.display_mesh is overview
+
+    mesh.set_clim(0, 4)
+    canvas.draw()
+    assert drawer.display_mesh is not overview
+
+    ax.set_xlim(0, 100)
+    canvas.draw()
+    assert drawer.display_mesh.get_coordinates().shape == mesh.get_coordinates().shape
+
+    mesh.set_array(np.ma.masked_where(values == 1, values))
+    canvas.draw()
+    assert np.all(drawer.display_mesh.get_facecolors()[:, 3] == 0)
+    assert mesh.get_array().shape == values.shape
+
+
 def test_cfradial_window_and_scoped_help(tmp_path, windows):
     import pyart
 

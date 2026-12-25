@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  'radial.py',
   'pcolormesh.pyi',
   subdir: 'frxxv/pcolormesh',
   install_tag: 'runtime'

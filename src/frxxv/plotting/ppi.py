@@ -9,6 +9,7 @@ Replace or adapt these with your real plotPPI.
 from __future__ import annotations
 
 from frxx.viz.plotMoments import plotPPI, updatePPIAxesText
+from frxxv.pcolormesh.radial import RadialMeshDraw
 
 def ppi_factory(
     panel_state,
@@ -55,6 +56,7 @@ def ppi_factory(
     if no_product:
         cb.remove()
         cb = None
+    mesh.draw = RadialMeshDraw(mesh, data.rkm)
     panel_state.fig      = fig
     panel_state.ax       = ax
     panel_state.plot     = mesh
