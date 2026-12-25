@@ -70,12 +70,13 @@ COMMANDS = {
                 ":write", "write the marked IQ sweeps and close the window",
                 "The final sweep needs an explicit :endsweep marker. Writes one "
                 "header-only frxx IQ file per marked sweep to --dest. Red "
-                "ranges are saved as invalid pulses in the IQ mask.",
+                "ranges are cut out before the remaining pulses are joined.",
             ),
             (
                 ":bad", "mark a bad-pulse range",
                 "Double-click both endpoints of one range in the same sweep. "
-                "Both pulses are included. Run :bad again to mark another range.",
+                "Writing cuts both endpoints and all pulses between them. "
+                "Run :bad again to mark another range.",
             ),
             (
                 ":taz", "start sweeps at azimuth crossings",
@@ -102,8 +103,20 @@ COMMANDS = {
             ),
         ),
     },
-    "Navigation": {
+    "Linked moments": {
+        "data_window_type": "spectra",
+        "cmds": ((":resolvemoments", "find matching frxx moment files",
+                  "Usage: :resolvemoments FIELD\n"
+                  "Find the moment directories in this field's recipe and match files by name."),),
+    },
+    "Linked spectra": {
         "data_window_type": "moments",
+        "cmds": ((":resolvespectra", "find matching frxx spectra files",
+                  "Usage: :resolvespectra FIELD\n"
+                  "Find the spectra directories in this field's recipe and match files by name."),),
+    },
+    "Navigation": {
+        "data_window_type": ("moments", "spectra"),
         "cmds": (
             (
                 ":+",
@@ -173,7 +186,7 @@ COMMANDS = {
         ),
     },
     "Products": {
-        "data_window_type": "moments",
+        "data_window_type": ("moments", "spectra"),
         "cmds": (
             (
                 ":lp",
@@ -462,7 +475,7 @@ COMMANDS = {
         ),
     },
     "Selections": {
-        "data_window_type": "moments",
+        "data_window_type": ("moments", "spectra"),
         "cmds": (
             (
                 ":bnd",
@@ -476,19 +489,32 @@ COMMANDS = {
                 'mask.',
             ),
             (
-                ":mask",
-                "toggle display of the combined selection mask",
+                ":displaymask",
+                "toggle which mask flags hide data",
                 'Usage:\n'
-                '  :mask\n'
+                '  :displaymask [FLAG ...]\n'
                 '\n'
-                'Enables or disables hiding gates outside the combined '
-                'selection mask on every panel. This changes only the display.',
+                'With no flags, toggles display masking using all flags. '
+                'Give names such as SNRH_THRESHOLD, SNRV_THRESHOLD, or '
+                'OUTSIDE_BND to show only those exclusions. This changes only '
+                'the display.',
             ),
         ),
     },
     "Moment Value Editing": {
         "data_window_type": "moments",
         "cmds": (
+            (
+                ":maskbyval",
+                "change an SNR mask flag on the current frxx moment sweep",
+                'Usage:\n'
+                '  :maskbyval SNRH|SNRV >|< VALUE\n'
+                '\n'
+                'Replaces the chosen field\'s mask flag with the gates that '
+                'match the comparison. Gates equal to VALUE are excluded by '
+                'neither comparison. Use :undo mask and :redo mask to step '
+                'through mask edits.',
+            ),
             (
                 ":fu, :forced_unfolding",
                 "force-unfold selected velocities",
@@ -580,7 +606,10 @@ def available_commands(data_window_type: str) -> set[str]:
 
 def _sections(data_window_type: str | None):
     for title, section in COMMANDS.items():
-        if data_window_type is None or section["data_window_type"] in ("all", data_window_type):
+        kinds = section["data_window_type"]
+        if isinstance(kinds, str):
+            kinds = (kinds,)
+        if data_window_type is None or "all" in kinds or data_window_type in kinds:
             yield title, section
 
 

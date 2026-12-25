@@ -85,10 +85,16 @@ class DataWindow(QMainWindow):
             self.product_manager = ProductManager(self)
             self.key_router = KeyRouter(self.state, self.product_manager)
             self.interactions = InteractionManager(self)
-            self.key_router.register_global(
-                ACTION_PREV_FILE, lambda: self._navigate(-1))
-            self.key_router.register_global(
-                ACTION_NEXT_FILE, lambda: self._navigate(1))
+            if self.state.type == "spectra":
+                self.key_router.register_global(ACTION_PREV_FILE, lambda: self.file_manager.step_radial(-1))
+                self.key_router.register_global(ACTION_NEXT_FILE, lambda: self.file_manager.step_radial(1))
+                self.key_router.range_keys = {
+                    Qt.Key.Key_Up: lambda: self.state.range_window.shift(1),
+                    Qt.Key.Key_Down: lambda: self.state.range_window.shift(-1),
+                }
+            else:
+                self.key_router.register_global(ACTION_PREV_FILE, lambda: self._navigate(-1))
+                self.key_router.register_global(ACTION_NEXT_FILE, lambda: self._navigate(1))
 
         # ── UI ──────────────────────────────────────────────────────
         self._build_menu_bar()

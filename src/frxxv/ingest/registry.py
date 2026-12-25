@@ -5,6 +5,8 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any, Callable
 
+from frxx.utils import pathUtils
+
 
 ImportTarget = str | type
 BackendDetector = Callable[[Path], bool]
@@ -132,7 +134,7 @@ def select_backend(starting_directory: Path | str, backend: str) -> str:
     )
 
 
-def create_case(backend: str, directory: Path | str):
+def create_case(backend: str, directory: Path | str, **options):
     definition = get_backend(backend)
     case_type = _resolve_type(
         _CASE_TYPES,
@@ -147,7 +149,7 @@ def create_case(backend: str, directory: Path | str):
     return case_type(
         directory,
         loader=file_type,
-        **definition.case_kwargs,
+        **{**definition.case_kwargs, **options},
     )
 
 
@@ -166,13 +168,9 @@ def _resolve_type(registry, name, kind):
     return target
 
 
-def _has_directory(name: str) -> BackendDetector:
-    return lambda directory: (directory / name).is_dir()
-
-
 def _has_files(pattern: str) -> BackendDetector:
     return lambda directory: any(
-        path.is_file() for path in directory.glob(pattern)
+        path.is_file() for path in pathUtils.globPath(pattern, root_dir=directory, recursive=True, normalize=False)
     )
 
 
@@ -180,6 +178,8 @@ register_case_type(
     "directory",
     "frxxv.ingest.case_types.directory:Directory",
 )
+register_case_type("frxx", "frxxv.ingest.case_types.frxx_case:FrxxCase")
+register_file_type("frxx", "frxxv.ingest.file_types.frxx:FrxxFile")
 
 register_file_type(
     "cfradial",
@@ -198,9 +198,9 @@ register_backend(
     "frxx",
     case_type="frxx",
     file_type="frxx",
-    detector=_has_directory("frxx_cases"),
+    detector=lambda directory: (_has_files("cfrad.frxxM.*.nc")(directory)
+                                or _has_files("frxxS.*.nc")(directory)),
     auto_priority=0,
-    implemented=False,
 )
 register_backend(
     "cfradial",

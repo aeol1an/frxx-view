@@ -164,7 +164,7 @@ class PanelFrame(QFrame):
 
     def _handle_double_click(self, event):
         """Emit the nearest radar gate when this panel is double-clicked."""
-        if not event.dblclick:
+        if not event.dblclick or getattr(self.appstate, "type", None) == "spectra":
             return
         if event.inaxes is not self.state.ax:
             return
@@ -239,11 +239,12 @@ class PanelFrame(QFrame):
 
     # ── Canvas lifecycle ────────────────────────────────────────────
 
-    def set_canvas(self, new_canvas: FigureCanvasQTAgg):
+    def set_canvas(self, new_canvas: FigureCanvasQTAgg | None):
         """Replace the current canvas (full replot path)."""
         # Give the replacement a parent immediately.  In particular on Windows,
         # a parentless QWidget is treated as a top-level window.
-        new_canvas.setParent(self)
+        if new_canvas is not None:
+            new_canvas.setParent(self)
 
         if self.canvas is not None:
             self.appstate.plot_controller.unregister_panel(self.index)
@@ -270,8 +271,9 @@ class PanelFrame(QFrame):
             self.canvas.deleteLater()
 
         self.canvas = new_canvas
-        self._inner_layout.addWidget(new_canvas)
-        new_canvas.installEventFilter(self)
+        if new_canvas is not None:
+            self._inner_layout.addWidget(new_canvas)
+            new_canvas.installEventFilter(self)
 
     # ── Replot self  ────────────────────────────────────────────────
 
@@ -279,6 +281,11 @@ class PanelFrame(QFrame):
         if self._plot_factory is None:
             return
         ps = self.state
+        if hasattr(self.appstate, "scan_data") and self.appstate.scan_data is None:
+            if self.canvas is not None:
+                self.set_canvas(None)
+            ps.fig = ps.ax = ps.plot = ps.cb = ps.grid = ps.displayed_data = None
+            return
         dpi = self.display_dpi
 
         if self.canvas is not None:

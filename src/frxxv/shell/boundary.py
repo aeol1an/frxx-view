@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 from matplotlib.path import Path
 from numpy.typing import NDArray
+from frxx.masks import OUTSIDE_BND
 
 
 Point = tuple[float, float]
@@ -21,7 +22,6 @@ class BoundarySession:
     points: list[Point] = field(default_factory=list)
     gatewidths: list[float] = field(default_factory=list)
     overlay_id: str | None = None
-    mask: NDArray[np.bool_] | None = None
     closed: bool = False
     callback: Any = None
     scope: str = "scan"
@@ -38,12 +38,8 @@ class BoundarySession:
             except KeyError:
                 pass
 
-        if self.mask is not None:
-            self.manager.masks.update.emit(
-                "boundary",
-                np.zeros_like(self.mask, dtype=np.bool_),
-            )
-        self.mask = None
+        if self.closed and reason != "scan_changed":
+            self.manager.masks.set_flag(OUTSIDE_BND, None)
 
         message = (
             "Boundary disabled after sweep change"
@@ -144,13 +140,13 @@ def _close_boundary(
         return
 
     inclusive_radius = min(positive_gatewidths)
-    session.mask = _build_mask(
+    inside = _build_mask(
         session.points,
         grid,
         inclusive_radius,
         signed_area,
     )
-    session.manager.masks.update.emit("boundary", session.mask)
+    session.manager.masks.set_flag(OUTSIDE_BND, ~inside)
 
     session.closed = True
     _render(app_state, session)

@@ -3,6 +3,7 @@ python_sources = files(
     'basic_edits.py',
     'boundary.py',
     'doppler.py',
+    'frxx_links.py',
     'help.py',
     'mask.py',
     'prod_nav.py',

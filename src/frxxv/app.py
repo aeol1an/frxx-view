@@ -81,13 +81,24 @@ def create_application(icon_path):
 
 
 def _run_app(args, starting_directory, backend, icon_path):
+    from frxxv.ingest.registry import create_case
     from frxxv.state import AppState
 
     app = create_application(icon_path)
-    state = AppState(
-        starting_directory,
-        backend=backend,
-        initial_index=args.filenum,
-        parent=app,
-    )
+    if backend == "frxx":
+        case = create_case(backend, starting_directory, momentdir=args.momentdir, spectradir=args.spectradir)
+        kinds = [kind for kind in ("moments", "spectra") if case.files_for(kind) is not None]
+        if not kinds:
+            raise ValueError("No frxx moments or spectra files found")
+        windows = [
+            AppState(starting_directory, backend=backend, initial_index=args.filenum,
+                     parent=app, case=case.track(kind))
+            for kind in kinds
+        ]
+        if len(windows) == 2:
+            anchor = next((state for state in windows if state.scan_data is not None), None)
+            if anchor is not None:
+                anchor.file_manager.sync_position()
+    else:
+        AppState(starting_directory, backend=backend, initial_index=args.filenum, parent=app)
     sys.exit(app.exec())

@@ -11,6 +11,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 
+MASK_PRODUCT = "mask"
+
+
 EditEntry = NDArray | dict[str, Any] | None
 
 

@@ -1,85 +1,101 @@
-"""Panel-grid-wide aggregation of independent mask contributions."""
-from __future__ import annotations
+"""Shared exclusion flags for the current radar sweep."""
 
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QObject, Signal
 
+from frxx import masks
+from frxxv.controllers.edit_manager import MASK_PRODUCT
+
 
 class MaskController(QObject):
-    """Combine named Boolean or integer masks for one data window."""
-
-    update = Signal(str, object)
     changed = Signal(object)
 
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self._sources: dict[str, NDArray] = {}
-        self._mask: NDArray[np.int32] | None = None
-        self.update.connect(self._apply_update)
+        self._mask: NDArray[np.uint64] | None = None
+        self._boundary_active = False
+
+    def _flags(self) -> NDArray[np.uint64] | None:
+        if self._mask is None:
+            source = getattr(self.window.state.scan_data, "mask_flags", None)
+            data = self.window.state.panels[0].displayed_data
+            if source is not None:
+                self._mask = np.array(source, dtype=np.uint64, copy=True)
+            elif data is not None:
+                self._mask = np.zeros(data.shape, dtype=np.uint64)
+            if self._mask is not None:
+                self._boundary_active = bool(np.any(masks.hidden(self._mask, masks.OUTSIDE_BND)))
+        return self._mask
 
     @property
-    def mask(self) -> NDArray[np.int32] | None:
-        shape = self._data_shape()
-        if shape is None:
+    def editable(self) -> bool:
+        return getattr(self.window.state.scan_data, "editable_mask", False)
+
+    def _lower_edit(self) -> NDArray[np.uint32] | None:
+        if not self.editable:
             return None
-        if self._mask is None or self._mask.shape != shape:
-            self._mask = np.zeros(shape, dtype=np.int32)
-            self._sources.clear()
-        return self._mask.copy()
+        return self.window.edit_manager.latest(MASK_PRODUCT)
 
-    def _apply_update(self, source: str, mask: NDArray):
-        shape = self._data_shape()
-        if shape is None:
-            raise RuntimeError("Panel 0 has no data to define the mask shape")
+    @property
+    def mask(self) -> NDArray[np.uint64] | None:
+        flags = self._flags()
+        if flags is None:
+            return None
+        combined = flags.copy()
+        lower = self._lower_edit()
+        if lower is not None:
+            combined &= np.uint64(masks.FRXXV_BITS)
+            combined |= lower
+        return combined
 
-        array = np.asarray(mask)
-        if array.ndim != 2:
-            raise ValueError("Panel-grid masks must be two-dimensional")
-        if array.shape != shape:
-            raise ValueError(
-                f"Mask shape {array.shape} does not match "
-                f"Panel 0 data shape {shape}"
-            )
-        if not (
-            np.issubdtype(array.dtype, np.bool_)
-            or np.issubdtype(array.dtype, np.integer)
-        ):
-            raise TypeError("Panel-grid masks must contain booleans or integers")
-        if np.issubdtype(array.dtype, np.integer) and np.any(array < 0):
-            raise ValueError("Mask contributions cannot be negative")
+    def refresh(self):
+        """Publish the combined mask after an edit or viewer flag change."""
+        flags = self.mask
+        if flags is not None:
+            self.changed.emit(flags)
 
-        contribution = array.astype(np.int32, copy=True)
-        if self._mask is None or self._mask.shape != shape:
-            self._mask = np.zeros(shape, dtype=np.int32)
-            self._sources.clear()
+    @property
+    def boundary_selection(self) -> NDArray[np.bool_] | None:
+        flags = self._flags()
+        if flags is None or not self._boundary_active:
+            return None
+        return ~masks.hidden(flags, masks.OUTSIDE_BND)
 
-        previous = self._sources.get(source)
-        if previous is not None:
-            self._mask -= previous.astype(np.int32, copy=False)
-        if np.any(contribution):
-            self._mask += contribution
-            self._sources[source] = array.copy()
-        else:
-            self._sources.pop(source, None)
-        self.changed.emit(self._mask.copy())
+    def set_flag(self, flag: int, excluded: NDArray[np.bool_] | None):
+        """Replace one flag on this sweep. None clears it."""
+        if not 0 < flag <= masks.ALL_BITS or flag & (flag - 1):
+            raise ValueError("Expected one uint64 mask flag.")
+        flags = self._flags()
+        if flags is None:
+            raise RuntimeError("Panel 0 has no data to define the mask shape.")
+        if excluded is not None:
+            excluded = np.asarray(excluded)
+            if excluded.dtype.kind != "b" or excluded.shape != flags.shape:
+                raise ValueError("Mask predicate must be boolean and match the sweep shape.")
+        if flag & masks.FRXX_BITS:
+            if not self.editable:
+                raise ValueError("Editing frxx mask flags requires a native moment file")
+            current = self._lower_edit()
+            if current is None:
+                current = flags.astype(np.uint32)
+            replacement = current & np.uint32(masks.FRXX_BITS ^ flag)
+            if excluded is not None:
+                replacement[excluded] |= np.uint32(flag)
+            if not np.array_equal(current, replacement):
+                self.window.edit_manager.record_edit(MASK_PRODUCT, replacement)
+                self.refresh()
+            return
 
-    def get(self, source: str) -> NDArray | None:
-        """Return a copy of one engine's contribution."""
-        mask = self._sources.get(source)
-        return None if mask is None else mask.copy()
+        flags &= np.uint64(masks.ALL_BITS ^ flag)
+        if excluded is not None:
+            flags[excluded] |= np.uint64(flag)
+        if flag == masks.OUTSIDE_BND:
+            self._boundary_active = excluded is not None
+        self.refresh()
 
     def clear(self):
-        """Remove all contributions when the active sweep changes."""
-        self._sources.clear()
-        shape = self._data_shape()
-        self._mask = (
-            None if shape is None else np.zeros(shape, dtype=np.int32)
-        )
-        if self._mask is not None:
-            self.changed.emit(self._mask.copy())
-
-    def _data_shape(self) -> tuple[int, int] | None:
-        data = self.window.state.panels[0].displayed_data
-        return None if data is None else data.shape
+        """Forget interactive edits so the next sweep starts from its file flags."""
+        self._mask = None
+        self._boundary_active = False

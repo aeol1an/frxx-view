@@ -7,8 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import numpy as np
-
 from frxx.core import IQ
 from frxx.io import DelayedCompute, frxxDataFromFile
 from frxx.utils.pathUtils import pathToJson
@@ -32,10 +30,8 @@ def write_sweeps(blocks: list[PulseAngles], sweeps: list[Sweep], dest: Path) -> 
     with ExitStack() as staging:
         staged = {}
         for sweep in sweeps:
-            first_block = bisect_right(starts, sweep.first) - 1
-            stop_block = bisect_right(starts, sweep.last)
             with ExitStack() as inputs:
-                iq, fragments = _assemble(blocks[first_block:stop_block], sweep, inputs)
+                iq, fragments = _assemble(_source_fragments(blocks, starts, sweep), sweep, inputs)
                 target = dest / iq.constructFilename()
                 if target in staged or target.exists():
                     raise FileExistsError(f"Output already exists: {target}")
@@ -57,12 +53,26 @@ def write_sweeps(blocks: list[PulseAngles], sweeps: list[Sweep], dest: Path) -> 
     return len(staged)
 
 
-def _assemble(blocks: list[PulseAngles], sweep: Sweep, inputs: ExitStack):
+def _kept_ranges(sweep: Sweep):
+    first = sweep.first
+    for bad_first, bad_last in sorted(sweep.bad_ranges):
+        if first < bad_first:
+            yield first, bad_first - 1
+        first = max(first, bad_last + 1)
+    if first <= sweep.last:
+        yield first, sweep.last
+
+
+def _source_fragments(blocks: list[PulseAngles], starts: list[int], sweep: Sweep):
+    for first, last in _kept_ranges(sweep):
+        for block in blocks[bisect_right(starts, first) - 1:bisect_right(starts, last)]:
+            yield block, max(first, block.first) - block.first, min(last, block.last) - block.first
+
+
+def _assemble(source_fragments, sweep: Sweep, inputs: ExitStack):
     iq = None
     fragments = []
-    for block in blocks:
-        first = max(sweep.first, block.first) - block.first
-        last = min(sweep.last, block.last) - block.first
+    for block, first, last in source_fragments:
         part = frxxDataFromFile(block.path)
         inputs.callback(part.ds.close)
         if not isinstance(part, IQ) or not part.dataVars:
@@ -87,19 +97,12 @@ def _assemble(blocks: list[PulseAngles], sweep: Sweep, inputs: ExitStack):
             iq = iq.concat(part)
         fragments.append((block.path, first, last))
 
+    if iq is None:
+        raise ValueError(f"All pulses in the sweep starting at {sweep.first:,} are marked bad.")
     time = iq.ds["time"].values + datetime.fromisoformat(iq.ds.attrs["start_datetime"]).timestamp()
     iq.setTime(time, time[0], time[-1])
     iq.setSweep(sweep.number)
     iq.ds["sweep_mode"].load()
-    if sweep.bad_ranges:
-        valid = np.ones(time.size, dtype=bool)
-        for first, last in sweep.bad_ranges:
-            valid[first - sweep.first:last - sweep.first + 1] = False
-        mask = iq.mask
-        iq.setMask(
-            np.broadcast_to(valid, (iq.ds.sizes["range"], time.size)) if mask is None else mask & valid,
-            "Bad pulses marked during IQ quality control.",
-        )
     return iq, fragments
 
 

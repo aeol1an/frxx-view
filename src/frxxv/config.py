@@ -23,6 +23,7 @@ def _named_colormap(name, cmap):
         colormaps.register(cmap, name=name)
     return name
 
+
 # ── Appearance ──────────────────────────────────────────────────────
 BORDER_COLOR_UNSELECTED = "#8E8E93"   # Apple space grey
 BORDER_COLOR_SELECTED   = "#93C5FD"   # Pale blue
@@ -54,11 +55,23 @@ RESIZE_DEBOUNCE_MS      = 100
 DEFAULT_POLL_INTERVAL_MS = 2000
 
 class ConfigManager:
+    product_schema = {
+        "*": {
+            "priority": list,
+            "key": str,
+            "units": str,
+            "clims": list,
+            "cmap": str,
+        }
+    }
+
     default_config = {
         "DEFAULT_LAYOUT": "2x2",
         "outdir": "frxxv_output",
         "device_pixel_ratio": 2.0,
         "initial_products": ["DBZ", "VEL", "ZDR", "RHOHV"],
+        "SPECTA_DEFAULT_LAYOUT": "1x1",
+        "spectra_initial_products": ["PSDH", "SNRH", "SZDR", "SRHOHV"],
 
         "products": {
             "DBZ": {
@@ -102,7 +115,44 @@ class ConfigManager:
                 "clims": dpp.moments["WIDTH"]["ranges"],
                 "cmap": dpp.moments["WIDTH"]["cmap"],
             }
-        }
+        },
+
+        "spectra_products": {
+            "PSDH": {
+                "priority": ["PSDH"],
+                "key": "p",
+                "units": dpp.spectra["PSD"]["units"],
+                "clims": dpp.spectra["PSD"]["ranges"],
+                "cmap": dpp.spectra["PSD"]["cmap"],
+            },
+            "SNRH": {
+                "priority": ["SNRH"],
+                "key": "s",
+                "units": dpp.spectra["SNRH"]["units"],
+                "clims": dpp.spectra["SNRH"]["ranges"],
+                "cmap": dpp.spectra["SNRH"]["cmap"],
+            },
+            "SZDR": {
+                "priority": ["SZDR", "sZDR"],
+                "key": "d",
+                "units": dpp.spectra["ZDR"]["units"],
+                "clims": dpp.spectra["ZDR"]["ranges"],
+                "cmap": _named_colormap(
+                    "frxxdmap",
+                    dpp.spectra["ZDR"]["cmap"],
+                ),
+            },
+            "SRHOHV": {
+                "priority": ["SRHOHV", "sRHOHV"],
+                "key": "r",
+                "units": dpp.spectra["RHOHV"]["units"],
+                "clims": dpp.spectra["RHOHV"]["ranges"],
+                "cmap": _named_colormap(
+                    "frxxrmap",
+                    dpp.spectra["RHOHV"]["cmap"],
+                ),
+            },
+        },
     }
 
     # "*" permits any product name while still restricting the keys that
@@ -112,15 +162,10 @@ class ConfigManager:
         "outdir": str,
         "device_pixel_ratio": float,
         "initial_products": list,
-        "products": {
-            "*": {
-                "priority": list,
-                "key": str,
-                "units": str,
-                "clims": list,
-                "cmap": str,
-            }
-        },
+        "SPECTA_DEFAULT_LAYOUT": str,
+        "spectra_initial_products": list,
+        "products": product_schema,
+        "spectra_products": product_schema,
     }
 
     def __init__(self, config_path: Path | None = None):

@@ -1,6 +1,7 @@
 python_sources = files(
     '__init__.py',
     'cfradial.py',
+    'frxx.py',
     'pyart.py'
 )
 

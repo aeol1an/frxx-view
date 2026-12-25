@@ -45,8 +45,7 @@ class InteractionManager:
                 self.stop(name, reason=reason)
 
     def _on_scan_changed(self):
-        # Disconnect mask consumers before engines publish their removal masks;
-        # the incoming sweep may have a different grid shape.
+        # The incoming sweep can have a different grid shape.
         self.stop("mask", reason="scan_changed")
         self.stop_all(scope="scan", reason="scan_changed")
         self.masks.clear()

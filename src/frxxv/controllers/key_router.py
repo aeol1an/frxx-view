@@ -28,9 +28,9 @@ GLOBAL_KEYS: Dict[int, str] = {
     Qt.Key.Key_Right:  ACTION_NEXT_FILE,
 }
 
-def _product_keys() -> Dict[int, str]:
+def _product_keys(group) -> Dict[int, str]:
     panel_keys: Dict[int, str] = {}
-    products = USER_CONFIG.user_config["products"]
+    products = USER_CONFIG.user_config[group]
 
     for product, product_config in products.items():
         configured_key = product_config["key"]
@@ -51,13 +51,12 @@ def _product_keys() -> Dict[int, str]:
     return panel_keys
 
 
-PANEL_KEYS = _product_keys()
-
-
 class KeyRouter:
     def __init__(self, state: AppState, product_manager):
         self.state = state
         self.product_manager = product_manager
+        self.panel_keys = _product_keys("spectra_products" if state.type == "spectra" else "products")
+        self.range_keys = {}
         self._global_handlers: Dict[str, Callable] = {
             ACTION_DESELECT: self._deselect,
         }
@@ -73,6 +72,9 @@ class KeyRouter:
         Route a key event.  Returns True if consumed, False otherwise.
         """
         key = event.key()
+        if key in self.range_keys:
+            self.range_keys[key]()
+            return True
 
         # Global keys
         if key in GLOBAL_KEYS:
@@ -83,9 +85,9 @@ class KeyRouter:
             return True
 
         # Panel-scoped keys
-        if key in PANEL_KEYS and self.state.selected is not None:
-            field = PANEL_KEYS[key]
-            idx = self.state.selected
+        if key in self.panel_keys and (self.state.selected is not None or self.state.type == "spectra"):
+            field = self.panel_keys[key]
+            idx = self.state.selected if self.state.selected is not None else 0
             product = self.product_manager.select_registered(field)
             if product is None:
                 self.state.main_window.shell_output.emit(

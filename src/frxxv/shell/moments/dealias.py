@@ -22,7 +22,7 @@ def forced_unfolding(
     if velocity.ndim < 1:
         raise ValueError("Velocity field must have at least one dimension")
 
-    selected = np.asarray(selection_mask) > 0
+    selected = np.asarray(selection_mask, dtype=bool)
     if selected.shape != velocity.shape:
         raise ValueError("Selection mask does not match the velocity field shape")
     if not np.any(selected):
@@ -128,15 +128,15 @@ def execute(
         shell_output.emit("No file is currently loaded", 1)
         return
 
-    combined_mask = interaction_manager.masks.mask
-    if combined_mask is None:
+    selected = interaction_manager.masks.boundary_selection
+    if selected is None:
         shell_output.emit("No selection mask is available", 1)
         return
     try:
         corrected = COMMANDS[action](
             resolved.data,
             ingestible.va,
-            combined_mask,
+            selected,
             fold_count,
         )
     except (KeyError, LookupError, TypeError, ValueError) as error:

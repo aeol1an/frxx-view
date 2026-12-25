@@ -1,3 +1,5 @@
+from frxx.utils import pathUtils
+
 from ..case_ingest import CaseIngest
 
 
@@ -11,7 +13,7 @@ class Directory(CaseIngest):
             {
                 path
                 for file_glob in self.file_globs
-                for path in self.directory.glob(file_glob)
+                for path in pathUtils.globPath(file_glob, root_dir=self.directory, recursive=True, normalize=False)
                 if path.is_file()
             }
         )

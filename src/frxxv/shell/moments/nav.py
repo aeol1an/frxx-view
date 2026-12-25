@@ -69,13 +69,12 @@ def _go_to_boundary(app_state, shell_output: Any, boundary: str, args):
         shell_output.emit("Navigation halted: the case has no files", 1)
         return
 
-    if boundary == "begin":
-        app_state.file_manager.load_file(0)
-    else:
-        app_state.file_manager.load_file(
-            len(case.files) - 1,
-            last_sweep=True,
-        )
+    present = [index for index, path in enumerate(case.files) if path is not None]
+    if not present:
+        shell_output.emit("Navigation halted: no matching files", 1)
+        return
+    first = boundary == "begin"
+    app_state.file_manager.load_file(present[0] if first else present[-1], last_sweep=not first)
 
 
 def _go_to_file(app_state, shell_output: Any, args):
@@ -121,7 +120,7 @@ def _list_files(app_state, shell_output: Any, args):
     lines = ["Case files:"]
     for index, path in enumerate(case.files):
         marker = "*" if index == case.current else " "
-        lines.append(f"{marker} {index}: {path.name}")
+        lines.append(f"{marker} {index}: {path.name if path is not None else '(no matching file)'}")
     shell_output.emit("\n".join(lines), 0)
 
 
@@ -146,7 +145,7 @@ def _list_edited_files(
     matches = [
         (index, path)
         for index, path in enumerate(case.files)
-        if path.name in edited_names
+        if path is not None and path.name in edited_names
     ]
     if not matches:
         shell_output.emit("No case files have active edits", 0)

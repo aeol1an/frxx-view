@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from PySide6.QtCore import QObject, Signal
 
-from frxxv.config import DEFAULT_LAYOUT, LAYOUTS, NUM_PANELS
+from frxxv.config import DEFAULT_LAYOUT, LAYOUTS, NUM_PANELS, USER_CONFIG
 from frxxv.ingest.file_ingestible import FileIngestible
 
 if TYPE_CHECKING:
@@ -123,6 +123,8 @@ class AppState(WindowState):
         initial_index: int = 0,
         backend: str = "cfradial",
         parent: QObject | None = None,
+        *,
+        case=None,
     ):
         super().__init__(starting_directory, parent=parent)
         self.backend = backend
@@ -132,29 +134,39 @@ class AppState(WindowState):
         # AppState. AppState owns their construction and lifetime.
         from frxxv.controllers.file_manager import FileManager
         from frxxv.ingest.registry import create_case
+        from frxxv.ingest.case_types.frxx_case import FrxxCase
         from frxxv.plotting.ppi import ppi_factory
         from frxxv.shell.moments import COMMANDS
         from frxxv.windows.data_window import DataWindow
 
-        self.case: "CaseIngest" = create_case(
-            backend,
-            self.starting_directory,
-        )
+        if case is None:
+            case = create_case(backend, self.starting_directory)
+            if isinstance(case, FrxxCase):
+                case = case.track("moments" if case.moment_files is not None else "spectra")
+        self.case: "CaseIngest" = case
+        window_type = "moments"
+        factory = ppi_factory
+        if getattr(case, "kind", None) == "spectra":
+            from frxxv.plotting.spectra import RangeWindow, spectra_factory
+            from frxxv.shell.spectra import COMMANDS
+
+            self.type = window_type = "spectra"
+            self._layout = USER_CONFIG.user_config["SPECTA_DEFAULT_LAYOUT"]
+            self.range_window = RangeWindow(self)
+            factory = spectra_factory
         self.file_manager: "FileManager" = FileManager(self, self)
         self.file_manager.set_case(self.case, initial_index=initial_index)
 
         self.main_window: "DataWindow" = DataWindow(
-            "Frxx View",
+            "Frxx View — Spectra" if self.type == "spectra" else "Frxx View",
             state=self,
             shell_commands=COMMANDS,
+            data_window_type=window_type,
         )
 
         for i, panel in enumerate(self.main_window.panel_grid.panels):
-            if self.scan_data is not None:
-                panel.state.product = (
-                    self.main_window.product_manager.select_initial(i)
-                )
-            panel.set_plot_factory(ppi_factory)
+            panel.state.product = self.main_window.product_manager.select_initial(i)
+            panel.set_plot_factory(factory)
 
         if self.scan_data is not None:
             self.scan_changed.emit()

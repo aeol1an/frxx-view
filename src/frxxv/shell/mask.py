@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from operator import gt, lt
 from typing import Any
 
 import numpy as np
+from frxx import masks
 
 
 @dataclass
@@ -12,6 +14,7 @@ class MaskSession:
     app_state: Any
     shell_output: Any
     manager: Any
+    bits: int = masks.ALL_BITS
     field_callback: Any = None
     scope: str = "scan"
 
@@ -31,7 +34,7 @@ class MaskSession:
         if panel_state.plot is None or panel_state.displayed_data is None:
             return
 
-        hidden = np.asarray(combined_mask) == 0
+        hidden = masks.hidden(combined_mask, self.bits)
         original_hidden = np.ma.getmaskarray(panel_state.displayed_data)
         display_data = np.ma.array(
             np.ma.getdata(panel_state.displayed_data),
@@ -74,14 +77,19 @@ class MaskSession:
             panel_frame.canvas.draw_idle()
 
 
-def execute(app_state, interaction_manager, shell_output: Any, *args: str):
+def display_mask(app_state, interaction_manager, shell_output: Any, *args: str):
     """Toggle the combined mask display on every panel."""
-    if args:
-        shell_output.emit(":mask does not accept arguments", 1)
-        return
-
     manager = interaction_manager
-    if manager.stop("mask", reason="toggle"):
+    bits = masks.ALL_BITS if not args else 0
+    for name in args:
+        flag = masks.FLAGS.get(name.upper())
+        if flag is None:
+            shell_output.emit(f"Unknown mask flag {name}. Available flags: {', '.join(masks.FLAGS)}", 1)
+            return
+        bits |= flag
+    active = manager.get("mask")
+    if active is not None and (not args or active.bits == bits):
+        manager.stop("mask", reason="toggle")
         return
 
     combined_mask = manager.masks.mask
@@ -89,10 +97,49 @@ def execute(app_state, interaction_manager, shell_output: Any, *args: str):
         shell_output.emit("No panel data available for mask display", 1)
         return
 
-    session = MaskSession(app_state, shell_output, manager)
+    if active is not None:
+        active.bits = bits
+        active.update(combined_mask)
+        return
+
+    session = MaskSession(app_state, shell_output, manager, bits=bits)
     session.field_callback = session.reapply_panel
     manager.masks.changed.connect(session.update)
     manager.window.state.panel_field_changed.connect(session.field_callback)
     manager.start("mask", session)
     session.update(combined_mask)
     shell_output.emit("Mask display enabled", 0)
+
+
+_SNR_FLAGS = {"SNRH": masks.SNRH_THRESHOLD, "SNRV": masks.SNRV_THRESHOLD}
+_COMPARISONS = {">": gt, "<": lt}
+
+
+def mask_by_value(_app_state, interaction_manager, shell_output, *args):
+    """Mask gates that match an SNR comparison on a native moment sweep."""
+    controller = interaction_manager.masks
+    if not controller.editable:
+        shell_output.emit(":maskbyval requires a native frxx moment file", 1)
+        return
+    if len(args) != 3:
+        shell_output.emit("Usage: :maskbyval SNRH|SNRV >|< VALUE", 1)
+        return
+
+    field, comparison, value = args
+    flag = _SNR_FLAGS.get(field.upper())
+    compare = _COMPARISONS.get(comparison)
+    if flag is None or compare is None:
+        shell_output.emit("Usage: :maskbyval SNRH|SNRV >|< VALUE", 1)
+        return
+    try:
+        threshold = float(value)
+    except ValueError:
+        shell_output.emit("Mask threshold must be a floating-point number", 1)
+        return
+
+    resolved = interaction_manager.window.product_manager.resolve_raw(field)
+    if resolved is None:
+        shell_output.emit(f"SNR product {field!r} is unavailable", 1)
+        return
+    excluded = np.ma.filled(compare(np.ma.asarray(resolved[1]), threshold), False)
+    controller.set_flag(flag, excluded)

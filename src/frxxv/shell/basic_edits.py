@@ -5,6 +5,8 @@ from typing import Any
 
 import numpy as np
 
+from frxxv.controllers.edit_manager import MASK_PRODUCT
+
 
 def execute(
     app_state,
@@ -55,6 +57,9 @@ def _copy(interaction_manager, shell_output: Any, args, all_sweeps=False):
         return
     source, destination = args
     window = interaction_manager.window
+    if interaction_manager.masks.editable and destination.casefold() == MASK_PRODUCT:
+        shell_output.emit("Use :maskbyval to edit the native moment mask", 1)
+        return
     if not all_sweeps:
         resolved = window.product_manager.full_product(source)
         if resolved is None:
@@ -110,11 +115,10 @@ def _set(interaction_manager, shell_output: Any, args):
         shell_output.emit("The selected panel product cannot be resolved", 1)
         return
 
-    combined_mask = interaction_manager.masks.mask
-    if combined_mask is None:
+    selected = interaction_manager.masks.boundary_selection
+    if selected is None:
         shell_output.emit("No selection mask is available", 1)
         return
-    selected = np.asarray(combined_mask) > 0
     if not np.any(selected):
         shell_output.emit("No pixels are selected", 1)
         return
@@ -252,6 +256,10 @@ def _remove_edits(interaction_manager, shell_output: Any, args):
         )
         return
 
+    if interaction_manager.masks.editable and removed == MASK_PRODUCT:
+        interaction_manager.masks.refresh()
+        return
+
     remaining = {
         name.casefold()
         for name in window.product_manager.available_products()
@@ -284,7 +292,10 @@ def _move_history(interaction_manager, shell_output: Any, action: str, args):
     if not moved:
         shell_output.emit(f"Nothing to {action} for product {product!r}", 1)
         return
-    _replot_products(window)
+    if interaction_manager.masks.editable and product == MASK_PRODUCT:
+        interaction_manager.masks.refresh()
+    else:
+        _replot_products(window)
 
 
 def _history_product(window, shell_output: Any, command: str, args):

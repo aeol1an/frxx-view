@@ -44,6 +44,8 @@ def parse_args(argv=None):
         metavar="PATH",
         help="apply a temporary highest-priority config file",
     )
+    parser.add_argument("-m", "--momentdir", type=Path, help="frxx moment files directory")
+    parser.add_argument("-s", "--spectradir", type=Path, help="frxx spectra files directory")
     config_actions = parser.add_mutually_exclusive_group()
     config_actions.add_argument(
         "--addconfig",
@@ -67,7 +69,10 @@ def parse_args(argv=None):
         action="store_true",
         help="print the default config as JSON and exit",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if (args.momentdir is not None or args.spectradir is not None) and args.backend.casefold() != "frxx":
+        parser.error("--momentdir and --spectradir require --backend frxx")
+    return args
 
 
 def handle_config_action(args) -> bool:

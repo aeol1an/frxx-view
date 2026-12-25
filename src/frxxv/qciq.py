@@ -4,6 +4,8 @@ from functools import partial
 from importlib import resources
 from pathlib import Path
 
+from frxx.utils import pathUtils
+
 from frxxv.app import create_application
 from frxxv.plotting.pointing import load_pointing, pointing_factory
 from frxxv.shell.qc import SweepEditor
@@ -15,7 +17,8 @@ def run(directory: Path, *, dest: Path = Path("frxxIQ")) -> int:
     directory = directory.resolve()
     if not directory.is_dir():
         raise NotADirectoryError(f"Not a directory: {directory}")
-    files = sorted(path for path in directory.glob("frxxIQ.*.nc") if path.is_file())
+    files = [path for path in pathUtils.globPath("frxxIQ.*.nc", root_dir=directory, normalize=False)
+             if path.is_file()]
     if not files:
         raise ValueError(f"No frxxIQ.*.nc files found in {directory}")
     blocks = load_pointing(files)

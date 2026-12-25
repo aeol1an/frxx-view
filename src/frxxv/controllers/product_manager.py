@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from frxxv.controllers.edit_manager import MASK_PRODUCT
 from frxxv.config import USER_CONFIG
 from frxxv.state import ProductSpec
 
@@ -47,7 +48,9 @@ class ProductManager:
 
     def select_initial(self, panel_index: int) -> ProductSpec | None:
         """Resolve the configured startup product for one panel."""
-        initial = USER_CONFIG.user_config["initial_products"]
+        initial = USER_CONFIG.user_config[
+            "spectra_initial_products" if self.window.state.type == "spectra" else "initial_products"
+        ]
         if panel_index < 0 or panel_index >= len(initial):
             return None
         return self.select_registered(initial[panel_index])
@@ -199,6 +202,8 @@ class ProductManager:
             return []
         names = set(ingestible.products or ())
         names.update(self.window.edit_manager.product_names())
+        if getattr(ingestible, "editable_mask", False):
+            names.discard(MASK_PRODUCT)
         return sorted(names)
 
     def _candidate_data(self, raw_field: str):
@@ -224,16 +229,18 @@ class ProductManager:
         ingestible = self.window.state.scan_data
         if ingestible is None:
             return None
+        if self.window.state.type == "spectra":
+            return np.full((len(ingestible.rkm), len(ingestible.doppler)), np.nan)
         return np.full(
             (len(ingestible.az), len(ingestible.rkm)),
             np.nan,
             dtype=float,
         )
 
-    @staticmethod
-    def _registered_config(requested: str):
+    def _registered_config(self, requested: str):
         requested_key = requested.casefold()
-        for title, config in USER_CONFIG.user_config["products"].items():
+        group = "spectra_products" if self.window.state.type == "spectra" else "products"
+        for title, config in USER_CONFIG.user_config[group].items():
             aliases = config["priority"]
             if requested_key == title.casefold() or any(
                 requested_key == alias.casefold() for alias in aliases

@@ -1,7 +1,8 @@
 python_sources = files(
     '__init__.py',
     'pointing.py',
-    'ppi.py'
+    'ppi.py',
+    'spectra.py'
 )
 
 py.install_sources(
