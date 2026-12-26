@@ -16,7 +16,7 @@ jobs:
   check-frxx-pypi:
     name: Check frxx on PyPI
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,12 +39,25 @@ jobs:
           req = frxx_reqs[0]
 
           def find_matching_release():
-              with urllib.request.urlopen("https://pypi.org/pypi/frxx/json", timeout=30) as resp:
+              # Query the PEP 691 Simple JSON API (the exact endpoint pip uses) and wait
+              # until a non-yanked sdist (.tar.gz) for a matching version is published.
+              # This avoids a race where /pypi/<pkg>/json updates before /simple/<pkg>/
+              # or before all 21 release files finish uploading.
+              request = urllib.request.Request(
+                  "https://pypi.org/simple/frxx/",
+                  headers={"Accept": "application/vnd.pypi.simple.v1+json"},
+              )
+              with urllib.request.urlopen(request, timeout=30) as resp:
                   data = json.load(resp)
+
               matching = []
-              for ver_str, files in data.get("releases", {}).items():
-                  if not files or all(f.get("yanked", False) for f in files):
+              for file_info in data.get("files", []):
+                  if file_info.get("yanked", False):
                       continue
+                  filename = file_info.get("filename", "")
+                  if not filename.endswith(".tar.gz"):
+                      continue
+                  ver_str = filename.removeprefix("frxx-").removesuffix(".tar.gz")
                   try:
                       ver = Version(ver_str)
                   except Exception:
@@ -53,7 +66,7 @@ jobs:
                       matching.append(ver)
               return max(matching) if matching else None
 
-          max_wait_seconds = 30 * 60
+          max_wait_seconds = 45 * 60
           poll_interval_seconds = 60
           start = time.monotonic()
 
@@ -67,7 +80,7 @@ jobs:
               remaining = max_wait_seconds - elapsed
               if remaining <= 0:
                   sys.exit(
-                      f"No non-yanked release of '{req}' found on PyPI after waiting 30 minutes. "
+                      f"No non-yanked release of '{req}' found on PyPI after waiting 45 minutes. "
                       f"Publish the required frxx version (sdist or wheels) to PyPI first."
                   )
 
