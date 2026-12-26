@@ -38,7 +38,7 @@ jobs:
           CIBW_ARCHS_LINUX: ${{ matrix.arch }}
           CIBW_TEST_COMMAND: frxxv --help
 
-      - name: Smoke test quadmesh across Matplotlib >= 3.10.9
+      - name: Smoke test quadmesh & NavigationToolbar across Matplotlib >= 3.10.9
         if: ${{ matrix.arch == 'x86_64' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/mpl-smoke"
@@ -53,7 +53,8 @@ jobs:
             exit 1
           fi
 
-          # Install the built wheel without pulling PySide6/frxx so we isolate the C++ quadmesh hook.
+          # Install the built wheel without pulling PySide6/frxx so we isolate the
+          # C++ quadmesh hook and Matplotlib's NavigationToolbar2 cursor internals.
           "$VENV_PIP" install --quiet --no-deps "$WHEEL"
           "$VENV_PIP" install --quiet packaging numpy
 
@@ -82,20 +83,23 @@ jobs:
           PY
           )
 
-          echo "Testing quadmesh against Matplotlib versions:"
+          echo "Testing quadmesh & NavigationToolbar against Matplotlib versions:"
           echo "$VERSIONS"
 
           for VER in $VERSIONS; do
             echo "=== Testing Matplotlib $VER ==="
             "$VENV_PIP" install --quiet --only-binary=:all: "matplotlib==$VER"
             "$VENV_PY" - <<'PY'
+          import inspect
           import matplotlib
           matplotlib.use("Agg")
           import matplotlib.pyplot as plt
+          from matplotlib.backend_bases import MouseEvent, NavigationToolbar2
+          from matplotlib.backend_tools import Cursors
           import numpy as np
           from frxxv import quadmesh
 
-          # Synthetic polar/radial radar sweep grid with NaN masked gates.
+          # 1. Quadmesh C++ rasterizer smoke test (synthetic polar radar sweep with NaNs).
           rng = np.random.default_rng(42)
           az = np.linspace(0.0, 2.0 * np.pi, 181)
           r = np.linspace(0.0, 100.0, 201)
@@ -122,11 +126,42 @@ jobs:
               quadmesh.uninstall()
 
           assert fast.shape == ref.shape, f"Shape mismatch: {fast.shape} != {ref.shape}"
-          # Verify pixels were actually drawn and output closely matches vanilla Agg.
           assert not np.array_equal(fast, np.full_like(fast, 255)), "Rendered buffer is blank"
           mean_diff = float(np.abs(fast.astype(np.int16) - ref.astype(np.int16)).mean())
           assert mean_diff < 5.0, f"Rendered output diverged from vanilla Agg (mean_diff={mean_diff:.2f})"
-          print(f"Matplotlib {matplotlib.__version__}: OK (mean_diff={mean_diff:.4f})")
+
+          # 2. NavigationToolbar2._update_cursor hook smoke test (used by NoPanCursorToolbar
+          #    in frxxv/widgets/panel_frame.py).
+          assert hasattr(Cursors, "POINTER"), "Cursors.POINTER missing"
+          assert hasattr(NavigationToolbar2, "_update_cursor"), "NavigationToolbar2._update_cursor missing"
+          sig = inspect.signature(NavigationToolbar2._update_cursor)
+          assert len(sig.parameters) == 2, f"Unexpected _update_cursor signature: {sig}"
+
+          fig, ax = plt.subplots(figsize=(2, 2), dpi=50)
+          called = []
+          cursors_set = []
+          fig.canvas.set_cursor = lambda cursor: cursors_set.append(cursor)
+
+          class SmokeNoPanCursorToolbar(NavigationToolbar2):
+              def _update_cursor(self, event):
+                  called.append(event.name)
+                  if self._last_cursor != Cursors.POINTER:
+                      self.canvas.set_cursor(Cursors.POINTER)
+                      self._last_cursor = Cursors.POINTER
+
+          tb = SmokeNoPanCursorToolbar(fig.canvas)
+          assert hasattr(tb, "_last_cursor"), "NavigationToolbar2._last_cursor attribute missing"
+          tb.pan()
+          tb._last_cursor = Cursors.MOVE
+          event = MouseEvent("motion_notify_event", fig.canvas, 10, 10)
+          fig.canvas.callbacks.process("motion_notify_event", event)
+          plt.close(fig)
+
+          assert "motion_notify_event" in called, "_update_cursor override was not invoked on motion_notify_event"
+          assert Cursors.POINTER in cursors_set, "canvas.set_cursor(Cursors.POINTER) was not called"
+          assert tb._last_cursor == Cursors.POINTER, "_last_cursor was not updated to Cursors.POINTER"
+
+          print(f"Matplotlib {matplotlib.__version__}: quadmesh OK (mean_diff={mean_diff:.4f}), NavigationToolbar OK")
           PY
           done
 
