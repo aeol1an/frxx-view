@@ -20,11 +20,11 @@ from frxx.io import DelayedCompute, frxxDataFromFile
 def app(tmp_path_factory):
     config_dir = tmp_path_factory.mktemp("config")
     with patch.object(platformdirs, "user_config_dir", return_value=str(config_dir)):
-        from frxxv import pcolormesh
+        from frxxv import quadmesh
         from frxxv.config import USER_CONFIG
 
     assert USER_CONFIG.config_path.parent == config_dir
-    pcolormesh.install()
+    quadmesh.install()
     platform = os.environ.get("QT_QPA_PLATFORM", "offscreen")
     with patch.dict(os.environ, {"QT_QPA_PLATFORM": platform}):
         return QApplication.instance() or QApplication(["Frxx View tests"])
@@ -235,7 +235,7 @@ def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    from frxxv.pcolormesh.radial import RadialMeshDraw
+    from frxxv.quadmesh.radial import RadialMeshDraw
 
     fig = Figure(figsize=(2, 2), dpi=100)
     canvas = FigureCanvasAgg(fig)
@@ -274,7 +274,7 @@ def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
     assert drawer.display_mesh is None
 
 
-def test_pcolormesh_scanlines_match_pixel_centers(app):
+def test_quadmesh_scanlines_match_pixel_centers(app):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 

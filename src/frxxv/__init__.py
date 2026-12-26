@@ -3,6 +3,6 @@
 import os
 os.environ['PYART_QUIET'] = 'true'
 
-from . import pcolormesh
+from . import quadmesh
 
-__all__ = ["pcolormesh"]
+__all__ = ["quadmesh"]

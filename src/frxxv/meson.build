@@ -18,7 +18,7 @@ py.install_sources(
 subdir('assets')
 subdir('controllers')
 subdir('ingest')
-subdir('pcolormesh')
+subdir('quadmesh')
 subdir('plotting')
 subdir('shell')
 subdir('widgets')

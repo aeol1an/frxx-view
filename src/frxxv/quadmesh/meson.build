@@ -1,16 +1,16 @@
 py.install_sources(
   '__init__.py',
   'radial.py',
-  'pcolormesh.pyi',
-  subdir: 'frxxv/pcolormesh',
+  'quadmesh.pyi',
+  subdir: 'frxxv/quadmesh',
   install_tag: 'runtime'
 )
 
 py.extension_module(
-  'pcolormesh',
-  'pcolormesh.cpp',
+  'quadmesh',
+  'quadmesh.cpp',
   dependencies: [pybind11_dep, threads_dep],
-  subdir: 'frxxv/pcolormesh',
+  subdir: 'frxxv/quadmesh',
   install: true,
   install_tag: 'runtime',
 )

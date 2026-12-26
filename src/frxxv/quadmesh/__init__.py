@@ -1,9 +1,9 @@
-"""Accelerated pcolormesh rendering helpers."""
+"""Accelerated quadmesh rendering helpers."""
 
 from functools import partial
 from typing import Any
 
-from .pcolormesh import draw_quad_mesh as _draw_quad_mesh
+from .quadmesh import draw_quad_mesh as _draw_quad_mesh
 
 _original_update_methods = None
 _installed = False

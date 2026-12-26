@@ -15,7 +15,7 @@ def main(argv=None):
         return
 
     from frxxv import config as app_config
-    from frxxv import pcolormesh
+    from frxxv import quadmesh
 
     if args.config is not None:
         temporary_config = args.config.expanduser().resolve()
@@ -24,7 +24,7 @@ def main(argv=None):
             "DEFAULT_LAYOUT"
         ]
 
-    pcolormesh.install()
+    quadmesh.install()
     starting_directory = args.directory.expanduser().resolve()
     backend = select_backend(starting_directory, args.backend)
 

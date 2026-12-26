@@ -17,19 +17,19 @@
 #include <vector>
 
 // Set this to true to enable diagnostics regardless of the build type.
-#define FRXXPCMDEBUG false
+#define FRXX_QUADMESH_DEBUG false
 
 // C++ compilers do not define a portable macro specifically for -g. Debug
 // builds conventionally omit NDEBUG, while release builds define it.
 #ifdef NDEBUG
-#define FRXXPCM_SYSTEM_DEBUG false
+#define FRXX_QUADMESH_SYSTEM_DEBUG false
 #else
-#define FRXXPCM_SYSTEM_DEBUG true
+#define FRXX_QUADMESH_SYSTEM_DEBUG true
 #endif
 
-#define FRXXPCM_DEBUG_LOG(message) \
+#define FRXX_QUADMESH_DEBUG_LOG(message) \
 	do { \
-		if constexpr (FRXXPCMDEBUG || FRXXPCM_SYSTEM_DEBUG) { \
+		if constexpr (FRXX_QUADMESH_DEBUG || FRXX_QUADMESH_SYSTEM_DEBUG) { \
 			std::cerr << message << std::endl; \
 		} \
 	} while (false)
@@ -288,23 +288,23 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	//   3: mesh height         8: antialiasing enabled
 	//   4: corner coordinates  9: edge colors
 	if (args.size() != 10) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: expected 10 arguments, got "
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: expected 10 arguments, got "
 			<< args.size());
 		return false;
 	}
 	if (args[8].cast<bool>()) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: antialiasing is enabled");
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: antialiasing is enabled");
 		return false;
 	}
 
 	py::object gc = args[0];
 	if (!gc.attr("get_hatch")().is_none()) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: hatching is enabled");
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: hatching is enabled");
 		return false;
 	}
 	py::tuple clip_path = gc.attr("get_clip_path")().cast<py::tuple>();
 	if (!clip_path[0].is_none()) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: a clip path is set");
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: a clip path is set");
 		return false;
 	}
 
@@ -319,7 +319,7 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	auto facecolors = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(args[7]);
 	auto edgecolors = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(args[9]);
 	if (!coordinates || !offsets || !facecolors || !edgecolors) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: coordinates, offsets, "
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: coordinates, offsets, "
 			"facecolors, or edgecolors could not be converted to a C-contiguous double array");
 		return false;
 	}
@@ -327,8 +327,8 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 		py::object mask = args[4].attr("mask");
 		if ((py::isinstance<py::array>(mask) && mask.attr("any")().cast<bool>()) ||
 			(!py::isinstance<py::array>(mask) && mask.cast<bool>())) {
-			FRXXPCM_DEBUG_LOG(
-				"pcolormesh render_fast fallback: coordinates contain masked values");
+			FRXX_QUADMESH_DEBUG_LOG(
+				"quadmesh render_fast fallback: coordinates contain masked values");
 			return false;
 		}
 	}
@@ -338,8 +338,8 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 		coordinates.shape(2) != 2 || offsets.ndim() != 2 || offsets.shape(1) != 2 ||
 		facecolors.ndim() != 2 || facecolors.shape(1) != 4 || facecolors.shape(0) == 0 ||
 		edgecolors.ndim() != 2 || edgecolors.shape(0) != 0) {
-		FRXXPCM_DEBUG_LOG(
-			"pcolormesh render_fast fallback: unsupported coordinate/color shapes; "
+		FRXX_QUADMESH_DEBUG_LOG(
+			"quadmesh render_fast fallback: unsupported coordinate/color shapes; "
 			<< "coordinates=" << py::str(coordinates.attr("shape")).cast<std::string>()
 			<< ", offsets=" << py::str(offsets.attr("shape")).cast<std::string>()
 			<< ", facecolors=" << py::str(facecolors.attr("shape")).cast<std::string>()
@@ -351,8 +351,8 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	// offsets remain on Matplotlib's path until they have a measured use case.
 	if (offsets.shape(0) != 1 || std::abs(*offsets.data(0, 0)) > 1e-12 ||
 		std::abs(*offsets.data(0, 1)) > 1e-12) {
-		FRXXPCM_DEBUG_LOG(
-			"pcolormesh render_fast fallback: expected one zero offset, got shape[0]="
+		FRXX_QUADMESH_DEBUG_LOG(
+			"quadmesh render_fast fallback: expected one zero offset, got shape[0]="
 			<< offsets.shape(0));
 		return false;
 	}
@@ -360,7 +360,7 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	auto matrix = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(
 		args[1].attr("get_matrix")());
 	if (!matrix || matrix.ndim() != 2 || matrix.shape(0) != 3 || matrix.shape(1) != 3) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: transform matrix is not a 3x3 "
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: transform matrix is not a 3x3 "
 			"C-contiguous double array");
 		return false;
 	}
@@ -368,13 +368,13 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 
 	py::object clip_rectangle = gc.attr("get_clip_rectangle")();
 	if (clip_rectangle.is_none()) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: no clip rectangle is set");
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: no clip rectangle is set");
 		return false;
 	}
 	auto clip_extents = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(
 		clip_rectangle.attr("extents"));
 	if (!clip_extents || clip_extents.size() != 4) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: clip rectangle extents could "
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: clip rectangle extents could "
 			"not be converted to four doubles");
 		return false;
 	}
@@ -396,7 +396,7 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	for (std::size_t i = 0; i < color_count; ++i) {
 		const double alpha = colors[i * 4 + 3];
 		if (std::abs(alpha) > 1e-12 && std::abs(alpha - 1.0) > 1e-12) {
-			FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: facecolor " << i
+			FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: facecolor " << i
 				<< " has unsupported alpha=" << alpha);
 			return false;
 		}
@@ -404,7 +404,7 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 
 	py::buffer_info buffer = renderer_buffer.request(true);
 	if (buffer.ndim != 3 || buffer.shape[2] != 4 || buffer.itemsize != 1) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: renderer buffer must have "
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: renderer buffer must have "
 			"ndim=3, four channels, and one-byte items");
 		return false;
 	}
@@ -502,20 +502,20 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 	}
 	const std::size_t reordered_count = reordered_quad_count.load(std::memory_order_relaxed);
 	if (reordered_count != 0) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast: reordered " << reordered_count
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast: reordered " << reordered_count
 			<< " bow-tie quad(s); first was quad "
 			<< first_reordered_quad.load(std::memory_order_relaxed));
 	}
 	const std::size_t skipped_count = skipped_quad_count.load(std::memory_order_relaxed);
 	if (skipped_count != 0) {
-		FRXXPCM_DEBUG_LOG("pcolormesh render_fast: skipped " << skipped_count
+		FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast: skipped " << skipped_count
 			<< " irreparable concave quad(s); first was quad "
 			<< first_skipped_quad.load(std::memory_order_relaxed));
 	}
 	if (!supported.load(std::memory_order_relaxed)) {
 		const std::size_t non_finite = non_finite_quad.load(std::memory_order_relaxed);
 		if (non_finite != quad_count) {
-			FRXXPCM_DEBUG_LOG("pcolormesh render_fast fallback: quad " << non_finite
+			FRXX_QUADMESH_DEBUG_LOG("quadmesh render_fast fallback: quad " << non_finite
 				<< " has non-finite transformed coordinates");
 		}
 		return false;
@@ -554,14 +554,14 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 py::object draw_quad_mesh(py::object fallback, py::args args) {
 	py::buffer renderer_buffer = fallback.attr("__self__").cast<py::buffer>();
 	if (render_fast(renderer_buffer, args)) {
-		// FRXXPCM_DEBUG_LOG("fast");
+		// FRXX_QUADMESH_DEBUG_LOG("fast");
 		return py::none();
 	}
-	// FRXXPCM_DEBUG_LOG("fell back");
+	// FRXX_QUADMESH_DEBUG_LOG("fell back");
 	return fallback(*args);
 }
 
-PYBIND11_MODULE(pcolormesh, module) {
-	module.doc() = "Accelerated pcolormesh helpers.";
+PYBIND11_MODULE(quadmesh, module) {
+	module.doc() = "Accelerated quadmesh helpers.";
 	module.def("draw_quad_mesh", &draw_quad_mesh);
 }
