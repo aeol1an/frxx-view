@@ -1,17 +1,20 @@
 """Interactive sweep and bad-pulse markers for IQ QC."""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import count
+import json
 from math import isfinite
 from pathlib import Path
 
 import numpy as np
 from matplotlib.backend_bases import MouseButton
 
+from frxx.utils.pathUtils import jsonToPath, pathToJson
 from frxxv.plotting.pointing import PulseAngles
-from frxxv.shell.qc_export import Sweep, write_sweeps
 
 
+QC_PLAN_VERSION = "1.0"
 _COLORS = {"start": "tab:green", "volume": "tab:blue", "end": "tab:orange", "bad": "tab:red"}
 _START_KINDS = {"start", "volume"}
 # A start and end both include their pulse.
@@ -31,14 +34,24 @@ class Marker:
     bad_range: int | None = None
 
 
+@dataclass(frozen=True)
+class Sweep:
+    first: int
+    last: int
+    volume: int
+    number: int
+    bad_ranges: tuple[tuple[int, int], ...]
+
+
 class SweepEditor:
-    def __init__(self, blocks: list[PulseAngles], plot_controller, output, dest: Path, close):
+    def __init__(self, blocks: list[PulseAngles], plot_controller, output, close, *, source_dir: Path):
         self.blocks = blocks
         self.plot_controller = plot_controller
         self.output = output
-        self.dest = dest
         self.close = close
+        self.source_dir = source_dir.resolve()
         self.markers: list[Marker] = []
+        self.qc_json: str | None = None
         self._overlay_ids: dict[str, str] = {}
         self._bad_range_ids = count()
         self._action: str | None = None
@@ -85,9 +98,7 @@ class SweepEditor:
 
         try:
             if action == "write":
-                sweeps = self._sweeps_for_export()
-                count = write_sweeps(self.blocks, sweeps, self.dest)
-                output.emit(f"Wrote {count} IQ sweep file(s) to {self.dest}.", 0)
+                self.qc_json = self.build_plan_json()
                 self.close()
             elif action == "fb":
                 file_marks = (
@@ -103,6 +114,153 @@ class SweepEditor:
                 output.emit(f"Added {added} sweep start marker(s).", 0)
         except (ValueError, OSError, RuntimeError, TypeError, IndexError, AttributeError, KeyError) as error:
             output.emit(str(error), 1)
+
+    def build_plan(self) -> dict:
+        """Build a JSON-serializable QC plan from the current markers."""
+        sweeps = self._sweeps_for_export()
+        starts = [block.first for block in self.blocks]
+        files = []
+        for block in self.blocks:
+            try:
+                rel_path = block.path.resolve().relative_to(self.source_dir)
+                path_value = rel_path.as_posix()
+            except ValueError:
+                path_value = pathToJson(block.path.resolve())
+            files.append({
+                "path": path_value,
+                "pulses": int(block.last - block.first + 1),
+            })
+
+        sweep_entries = []
+        for sweep in sweeps:
+            fragments = [
+                {"file": file_index, "pulses": [int(first), int(last)]}
+                for file_index, first, last in _source_fragments(self.blocks, starts, sweep)
+            ]
+            if not fragments:
+                raise ValueError(f"All pulses in the sweep starting at {sweep.first:,} are marked bad.")
+            sweep_entries.append({
+                "volume": int(sweep.volume),
+                "sweep": int(sweep.number),
+                "fragments": fragments,
+            })
+
+        return {
+            "version": QC_PLAN_VERSION,
+            "source_dir": pathToJson(self.source_dir),
+            "files": files,
+            "sweeps": sweep_entries,
+        }
+
+    def build_plan_json(self) -> str:
+        """Serialize the current QC plan as a tab-indented JSON string."""
+        return json.dumps(self.build_plan(), indent="\t")
+
+    def load_plan(self, qc_json: str) -> None:
+        """Restore sweep and bad-pulse markers from an existing QC plan JSON string."""
+        try:
+            plan = json.loads(qc_json)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid QC plan JSON: {error}") from error
+        if not isinstance(plan, dict):
+            raise ValueError("QC plan must be a JSON object.")
+        if plan.get("version") != QC_PLAN_VERSION:
+            raise ValueError(f"Unsupported QC plan version: {plan.get('version')!r} (expected {QC_PLAN_VERSION!r}).")
+
+        plan_files = plan.get("files")
+        plan_sweeps = plan.get("sweeps")
+        if not isinstance(plan_files, list) or not plan_files:
+            raise ValueError("QC plan must contain a non-empty 'files' list.")
+        if not isinstance(plan_sweeps, list):
+            raise ValueError("QC plan must contain a 'sweeps' list.")
+
+        block_by_rel: dict[Path, PulseAngles] = {}
+        block_by_name: dict[str, PulseAngles] = {}
+        for block in self.blocks:
+            resolved = block.path.resolve()
+            try:
+                rel = resolved.relative_to(self.source_dir)
+            except ValueError:
+                rel = resolved
+            block_by_rel[rel] = block
+            block_by_name[resolved.name] = block
+
+        file_blocks: list[PulseAngles] = []
+        for idx, entry in enumerate(plan_files):
+            if not isinstance(entry, dict) or "path" not in entry or "pulses" not in entry:
+                raise ValueError(f"QC plan files[{idx}] must contain 'path' and 'pulses'.")
+            raw_path = entry["path"]
+            entry_path = jsonToPath(raw_path) if isinstance(raw_path, dict) else Path(raw_path)
+            block = block_by_rel.get(entry_path) or block_by_name.get(entry_path.name)
+            if block is None:
+                raise ValueError(f"QC plan references missing file: {entry['path']}")
+            expected_pulses = int(entry["pulses"])
+            actual_pulses = int(block.last - block.first + 1)
+            if actual_pulses != expected_pulses:
+                raise ValueError(
+                    f"Pulse count mismatch for {entry['path']}: plan has {expected_pulses}, file has {actual_pulses}."
+                )
+            file_blocks.append(block)
+
+        parsed_sweeps: list[tuple[int, list[tuple[int, int]]]] = []
+        for idx, sweep_entry in enumerate(plan_sweeps):
+            if not isinstance(sweep_entry, dict):
+                raise ValueError(f"QC plan sweeps[{idx}] must be an object.")
+            fragments = sweep_entry.get("fragments")
+            if not isinstance(fragments, list) or not fragments:
+                raise ValueError(f"QC plan sweeps[{idx}] must contain a non-empty 'fragments' list.")
+            volume = int(sweep_entry["volume"])
+            global_ranges: list[tuple[int, int]] = []
+            for frag_idx, frag in enumerate(fragments):
+                if not isinstance(frag, dict) or "file" not in frag or "pulses" not in frag:
+                    raise ValueError(f"QC plan sweeps[{idx}].fragments[{frag_idx}] must contain 'file' and 'pulses'.")
+                file_index = int(frag["file"])
+                if not 0 <= file_index < len(file_blocks):
+                    raise ValueError(f"QC plan sweeps[{idx}].fragments[{frag_idx}] file index {file_index} out of range.")
+                pulses = frag["pulses"]
+                if not isinstance(pulses, list) or len(pulses) != 2:
+                    raise ValueError(f"QC plan sweeps[{idx}].fragments[{frag_idx}] 'pulses' must be [first, last].")
+                first_local, last_local = int(pulses[0]), int(pulses[1])
+                block = file_blocks[file_index]
+                block_len = block.last - block.first + 1
+                if not 0 <= first_local <= last_local < block_len:
+                    raise ValueError(
+                        f"QC plan sweeps[{idx}].fragments[{frag_idx}] pulse range [{first_local}, {last_local}] "
+                        f"is outside file {file_index}."
+                    )
+                global_ranges.append((block.first + first_local, block.first + last_local))
+            parsed_sweeps.append((volume, global_ranges))
+
+        reconstructed: list[Marker] = []
+        bad_ids = count()
+        for idx, (volume, global_ranges) in enumerate(parsed_sweeps):
+            sweep_first = global_ranges[0][0]
+            sweep_last = global_ranges[-1][1]
+            is_new_vol = idx > 0 and volume > parsed_sweeps[idx - 1][0]
+            reconstructed.append(Marker(sweep_first, "volume" if is_new_vol else "start"))
+
+            for (_, prev_last), (next_first, _) in zip(global_ranges, global_ranges[1:]):
+                if next_first <= prev_last:
+                    raise ValueError(f"QC plan sweeps[{idx}] has overlapping or out-of-order fragments.")
+                if next_first > prev_last + 1:
+                    group = next(bad_ids)
+                    reconstructed.append(Marker(prev_last + 1, "bad", group))
+                    reconstructed.append(Marker(next_first - 1, "bad", group))
+
+            is_last_sweep = idx == len(parsed_sweeps) - 1
+            next_sweep_first = None if is_last_sweep else parsed_sweeps[idx + 1][1][0][0]
+            if not is_last_sweep and sweep_last >= next_sweep_first:
+                raise ValueError(f"QC plan sweeps[{idx}] overlaps or is out of order with sweeps[{idx + 1}].")
+            if is_last_sweep or sweep_last + 1 < next_sweep_first:
+                reconstructed.append(Marker(sweep_last, "end"))
+
+        self._validate_markers(reconstructed)
+        self.markers = reconstructed
+        self._bad_range_ids = bad_ids
+        self._first_bad_pulse = None
+        for kind in _COLORS:
+            if kind in self._overlay_ids or any(m.kind == kind for m in self.markers):
+                self._draw(kind)
 
     def click(self, event):
         if (self._action is None or not event.dblclick or event.button != MouseButton.LEFT
@@ -272,6 +430,25 @@ class SweepEditor:
             self._overlay_ids[kind] = self.plot_controller.vertical_lines(
                 pulses, colors=_COLORS[kind], linewidth=1.3,
             )
+
+
+def _kept_ranges(sweep: Sweep):
+    first = sweep.first
+    for bad_first, bad_last in sorted(sweep.bad_ranges):
+        if first < bad_first:
+            yield first, bad_first - 1
+        first = max(first, bad_last + 1)
+    if first <= sweep.last:
+        yield first, sweep.last
+
+
+def _source_fragments(blocks: list[PulseAngles], starts: list[int], sweep: Sweep):
+    for first, last in _kept_ranges(sweep):
+        start_idx = bisect_right(starts, first) - 1
+        end_idx = bisect_right(starts, last)
+        for file_index in range(start_idx, end_idx):
+            block = blocks[file_index]
+            yield file_index, max(first, block.first) - block.first, min(last, block.last) - block.first
 
 
 def _crossings(blocks: list[PulseAngles], azimuth: float):

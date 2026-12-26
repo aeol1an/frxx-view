@@ -67,10 +67,11 @@ COMMANDS = {
                 "to green. Repeat :newvol to turn off the mode.",
             ),
             (
-                ":write", "write the marked IQ sweeps and close the window",
-                "The final sweep needs an explicit :endsweep marker. Writes one "
-                "header-only frxx IQ file per marked sweep to --dest. Red "
-                "ranges are cut out before the remaining pulses are joined.",
+                ":write", "export the QC plan and close the window",
+                "The final sweep needs an explicit :endsweep marker. Returns "
+                "the QC plan JSON to frxx to write one header-only frxx IQ "
+                "file per marked sweep. Red ranges are cut out before the "
+                "remaining pulses are joined.",
             ),
             (
                 ":bad", "mark a bad-pulse range",

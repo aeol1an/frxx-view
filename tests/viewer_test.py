@@ -503,3 +503,72 @@ def test_mask_undo_keeps_viewer_flags_and_write_combines_sweeps(products, window
     with saved.ds:
         assert saved.mask.dtype == np.uint64
         np.testing.assert_array_equal(saved.mask, expected)
+
+
+def test_qciq_sweep_editor_emits_and_reloads_tab_indented_json(tmp_path, app):
+    from frxx.utils.pathUtils import pathToJson
+    from frxxv.plotting.pointing import PulseAngles
+    from frxxv.shell.qc import Marker, SweepEditor
+    from frxxv.shell.shell import ParsedCommand
+    from frxxv.state import WindowState
+
+    f1 = tmp_path / "frxxIQ.001.nc"
+    f2 = tmp_path / "frxxIQ.002.nc"
+    f1.touch()
+    f2.touch()
+    blocks = [
+        PulseAngles(0, np.arange(5, dtype=np.float32), np.ones(5, dtype=np.float32), f1),
+        PulseAngles(5, np.arange(5, dtype=np.float32), np.ones(5, dtype=np.float32), f2),
+    ]
+    state = WindowState(tmp_path, fixed_layout="1x1", parent=app)
+    messages = []
+    closed = []
+    output = SimpleNamespace(emit=lambda text, level: messages.append((text, level)))
+    editor = SweepEditor(blocks, state.plot_controller, output, lambda: closed.append(True), source_dir=tmp_path)
+
+    editor.markers = [
+        Marker(0, "start"),
+        Marker(2, "bad", 0),
+        Marker(3, "bad", 0),
+        Marker(6, "volume"),
+        Marker(8, "end"),
+    ]
+    editor.execute(state, None, output, ParsedCommand("write", (), "write"))
+
+    assert closed == [True]
+    assert editor.qc_json is not None
+    assert '\n\t"version": "1.0"' in editor.qc_json
+    plan = json.loads(editor.qc_json)
+    assert plan == {
+        "version": "1.0",
+        "source_dir": pathToJson(tmp_path.resolve()),
+        "files": [
+            {"path": "frxxIQ.001.nc", "pulses": 5},
+            {"path": "frxxIQ.002.nc", "pulses": 5},
+        ],
+        "sweeps": [
+            {
+                "volume": 0,
+                "sweep": 0,
+                "fragments": [
+                    {"file": 0, "pulses": [0, 1]},
+                    {"file": 0, "pulses": [4, 4]},
+                    {"file": 1, "pulses": [0, 0]},
+                ],
+            },
+            {
+                "volume": 1,
+                "sweep": 0,
+                "fragments": [
+                    {"file": 1, "pulses": [1, 3]},
+                ],
+            },
+        ],
+    }
+
+    # Reload into a fresh editor and verify markers & round-trip JSON match
+    reloaded = SweepEditor(blocks, state.plot_controller, output, lambda: None, source_dir=tmp_path)
+    reloaded.load_plan(editor.qc_json)
+    assert reloaded.markers == editor.markers
+    assert reloaded.build_plan_json() == editor.qc_json
+
