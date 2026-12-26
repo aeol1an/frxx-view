@@ -30,7 +30,12 @@ def main(argv=None):
 
     icon = resources.files("frxxv").joinpath("assets", "frxx_icon.png")
     with resources.as_file(icon) as icon_path:
-        _run_app(args, starting_directory, backend, str(icon_path))
+        try:
+            _run_app(args, starting_directory, backend, str(icon_path))
+        except ModuleNotFoundError as error:
+            if error.name != "pyart":
+                raise
+            raise SystemExit(f"ModuleNotFoundError: {error}") from None
 
 
 def create_application(icon_path):

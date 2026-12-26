@@ -25,6 +25,9 @@ dependencies = [
     "pyobjc-framework-Cocoa; sys_platform == 'darwin'",
 ]
 
+[project.optional-dependencies]
+pyart = ["arm_pyart"]
+
 [project.scripts]
 frxxv = "frxxv.app:main"
 frxx-view = "frxxv.app:main"

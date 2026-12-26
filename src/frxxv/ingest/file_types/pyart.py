@@ -4,7 +4,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
-import pyart
 
 from frxxv.controllers.product_manager import ProductDefinition
 
@@ -12,11 +11,25 @@ from frxxv.controllers.product_manager import ProductDefinition
 _LIGHT_SPEED = 299_792_458.0
 
 
+def _require_pyart():
+    try:
+        import pyart
+    except ModuleNotFoundError as error:
+        if error.name != "pyart":
+            raise
+        raise ModuleNotFoundError(
+            "Opening this radar file requires Py-ART. "
+            "Install it with pip install 'frxx-view[pyart]'.",
+            name="pyart",
+        ) from error
+    return pyart
+
+
 class PyartFile(FileIngestible):
     overwritable = False
 
     def __init__(self, filename, sweep=0):
-        self.data: pyart.core.Radar = pyart.io.read(filename)
+        self.data = _require_pyart().io.read(filename)
         self.products = sorted(self.data.fields)
         self.nsweeps = self.data.nsweeps
         self.sweep = sweep
@@ -80,12 +93,12 @@ class PyartFile(FileIngestible):
                     sweep_radar,
                     edit_history[sweep],
                 )
-            pyart.io.write_cfradial(str(path), sweep_radar)
+            _require_pyart().io.write_cfradial(str(path), sweep_radar)
             paths.append(path)
         return tuple(paths)
 
     def _write_file(self, filename: Path | str) -> None:
-        pyart.io.write_cfradial(str(filename), self.data)
+        _require_pyart().io.write_cfradial(str(filename), self.data)
 
     def _apply_edit_history(self, edit_history) -> None:
         products = {
@@ -221,7 +234,7 @@ class PyartFile(FileIngestible):
         self.data.fields[product]["data"] = data
 
     def _sweep_datetime(self, sweep: int, ray_index: int = 0):
-        start = pyart.util.datetime_from_radar(self.data)
+        start = _require_pyart().util.datetime_from_radar(self.data)
         sweep_start_ray = int(
             self.data.sweep_start_ray_index["data"][sweep]
         )

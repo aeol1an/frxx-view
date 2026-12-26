@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -334,8 +335,34 @@ def test_quadmesh_scanlines_match_pixel_centers(app):
     np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.parametrize("backend", ["auto", "cfradial"])
+def test_missing_pyart_reports_optional_dependency(tmp_path, app, monkeypatch, backend):
+    from frxxv import app as viewer
+    from frxxv.ingest.registry import create_case
+
+    monkeypatch.setitem(sys.modules, "pyart", None)
+    monkeypatch.setattr(viewer, "create_application", lambda _: app)
+    assert create_case("cfradial", tmp_path).files == []
+    with pytest.raises(NotImplementedError, match="pyart backend is not implemented"):
+        create_case("pyart", tmp_path)
+
+    (tmp_path / "cfrad.test.nc").touch()
+    with pytest.raises(SystemExit, match=r"ModuleNotFoundError: .*frxx-view\[pyart\]"):
+        viewer.main(["-d", str(tmp_path), "-b", backend])
+
+
+def test_native_backend_opens_files_without_pyart(products, windows, monkeypatch):
+    from frxxv.ingest.registry import select_backend
+
+    monkeypatch.setitem(sys.modules, "pyart", None)
+    moment, _ = products
+    backend = select_backend(moment.parent, "auto")
+    state = windows(moment.parent, backend=backend)
+    assert state.scan_data.filename == moment
+
+
 def test_cfradial_window_and_scoped_help(tmp_path, windows):
-    import pyart
+    pyart = pytest.importorskip("pyart")
 
     from frxxv.shell import help
     from frxxv.shell.moments import COMMANDS
@@ -366,6 +393,38 @@ def test_cfradial_window_and_scoped_help(tmp_path, windows):
     assert ":displaymask" in window.shell.output.toPlainText()
     window._run_command(":help pulsewidth")
     assert ":pulsewidth" in window.shell.output.toPlainText()
+
+
+def test_displaymask_uses_plotted_rotation_and_restores_on_scan_change(products, windows):
+    moment, _ = products
+    overscan = moment.with_name("cfrad.frxxM.overscan.nc")
+    sweep = frxxDataFromFile(moment)
+    flags = np.zeros((4, 5), dtype=np.uint64)
+    flags[1, 2] = masks.SNRH_THRESHOLD
+    flags[3] = masks.SNRV_THRESHOLD
+    with sweep.ds:
+        sweep.setAzimuth(np.array([0, 120, 240, 0], dtype=np.float32))
+        sweep.setMask(flags, "")
+        sweep.save(overscan)
+
+    state = windows(moment.parent, backend="frxx")
+    state.file_manager.load_file(state.case.files.index(overscan))
+    window = state.main_window
+    panel = state.panels[0]
+    assert panel.displayed_data.shape == (3, 5)
+    np.testing.assert_array_equal(window.interactions.masks.mask, flags)
+
+    window._run_command(":displaymask")
+    artist = panel.plot
+    np.testing.assert_array_equal(np.ma.getmaskarray(artist.get_array()), flags[:3] != 0)
+    window._run_command(":displaymask")
+    assert not np.ma.getmaskarray(artist.get_array()).any()
+
+    window._run_command(":displaymask")
+    state.file_manager.load_file(state.case.files.index(moment))
+    assert window.interactions.get("mask") is None
+    assert not np.ma.getmaskarray(artist.get_array()).any()
+    assert panel.plot.get_array().shape == (4, 5)
 
 
 def test_mask_undo_keeps_viewer_flags_and_write_combines_sweeps(products, windows):

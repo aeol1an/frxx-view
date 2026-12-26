@@ -72,7 +72,7 @@ def ppi_factory(
     panel_state.plot     = mesh
     panel_state.cb       = cb
     panel_state.grid     = geometry[:2]
-    panel_state.displayed_data = resolved.data
+    panel_state.displayed_data = resolved.data[:geometry[0].shape[0]]
     panel_state.xlim     = tuple(ax.get_xlim())
     panel_state.ylim     = tuple(ax.get_ylim())
     panel_state.updater  = updatePPIAxesText

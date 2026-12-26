@@ -19,12 +19,15 @@ class MaskController(QObject):
 
     def _flags(self) -> NDArray[np.uint64] | None:
         if self._mask is None:
-            source = getattr(self.window.state.scan_data, "mask_flags", None)
-            data = self.window.state.panels[0].displayed_data
+            state = self.window.state
+            scan = state.scan_data
+            source = getattr(scan, "mask_flags", None)
+            data = state.panels[0].displayed_data
             if source is not None:
                 self._mask = np.array(source, dtype=np.uint64, copy=True)
             elif data is not None:
-                self._mask = np.zeros(data.shape, dtype=np.uint64)
+                shape = (len(scan.az), data.shape[1]) if state.type == "ppi" and scan is not None else data.shape
+                self._mask = np.zeros(shape, dtype=np.uint64)
             if self._mask is not None:
                 self._boundary_active = bool(np.any(masks.hidden(self._mask, masks.OUTSIDE_BND)))
         return self._mask

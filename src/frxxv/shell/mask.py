@@ -34,10 +34,12 @@ class MaskSession:
         if panel_state.plot is None or panel_state.displayed_data is None:
             return
 
-        hidden = masks.hidden(combined_mask, self.bits)
-        original_hidden = np.ma.getmaskarray(panel_state.displayed_data)
+        data = panel_state.displayed_data
+        # PPI plots show at most one rotation, while the mask covers the full sweep.
+        hidden = masks.hidden(combined_mask[:data.shape[0]], self.bits)
+        original_hidden = np.ma.getmaskarray(data)
         display_data = np.ma.array(
-            np.ma.getdata(panel_state.displayed_data),
+            np.ma.getdata(data),
             mask=np.logical_or(original_hidden, hidden),
             copy=True,
         )

@@ -10,6 +10,8 @@ A cross-platform matplotlib radar data graphical visualizer and editor. Support 
 pip install frxx-view
 ```
 
+For CfRadial files, install `pip install 'frxx-view[pyart]'`.
+
 ---
 
 ### Basic Usage
