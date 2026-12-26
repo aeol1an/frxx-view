@@ -178,6 +178,30 @@ def test_spectra_controls_and_paired_navigation(products, windows, monkeypatch):
     assert spectra_state.main_window.panel_grid.panels[0].canvas is not None
 
 
+def test_navigation_only_refreshes_when_position_changes(products, windows):
+    moment, _ = products
+    state = windows(moment.parent, backend="frxx")
+    window = state.main_window
+    changes = []
+    state.scan_changed.connect(lambda: changes.append(state.case.current_file))
+
+    window._run_command(":+ 10")
+    assert state.case.current_file != moment
+    assert changes == [state.case.current_file]
+    assert "Navigation halted at the end" in window.shell.output.toPlainText()
+
+    changes.clear()
+    current = state.scan_data
+    for command in (":+", ":end", ":+ 0"):
+        window._run_command(command)
+    assert changes == []
+    assert state.scan_data is current
+
+    window._run_command(":begin")
+    window._run_command(":begin")
+    assert changes == [moment]
+
+
 def test_native_moment_write_saves_mask(products, windows):
     from frxxv.config import USER_CONFIG
 
@@ -236,12 +260,44 @@ def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
 
     ax.set_xlim(0, 100)
     canvas.draw()
-    assert drawer.display_mesh.get_coordinates().shape == mesh.get_coordinates().shape
+    assert drawer._gate_stride() == 1
+    np.testing.assert_array_equal(drawer.display_mesh.get_coordinates(),
+                                  mesh.get_coordinates()[:, :129])
 
     mesh.set_array(np.ma.masked_where(values == 1, values))
     canvas.draw()
     assert np.all(drawer.display_mesh.get_facecolors()[:, 3] == 0)
     assert mesh.get_array().shape == values.shape
+
+    ax.set_xlim(5000, 5100)
+    canvas.draw()
+    assert drawer.display_mesh is None
+
+
+def test_pcolormesh_scanlines_match_pixel_centers(app):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=(1, 1), dpi=100)
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.add_axes((0, 0, 1, 1))
+    corners = np.array([[-15, 4], [88, 82], [90, 85], [-13, 7]], dtype=float)
+    grid = corners[[0, 3, 1, 2]].reshape(2, 2, 2)
+    ax.pcolormesh(grid[..., 0], grid[..., 1], np.array([[[1.0, 0.0, 0.0, 1.0]]]),
+                  antialiased=False)
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_axis_off()
+    canvas.draw()
+
+    y, x = np.mgrid[99.5:0:-1, 0.5:100:1]
+    cross = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        cross.append((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]))
+    expected = np.all(np.asarray(cross) >= -1e-12, axis=0)
+    rgba = np.asarray(canvas.buffer_rgba())
+    actual = (rgba[..., 0] == 255) & (rgba[..., 1] == 0) & (rgba[..., 2] == 0)
+    np.testing.assert_array_equal(actual, expected)
 
 
 def test_cfradial_window_and_scoped_help(tmp_path, windows):

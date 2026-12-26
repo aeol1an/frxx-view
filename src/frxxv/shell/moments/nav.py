@@ -74,7 +74,12 @@ def _go_to_boundary(app_state, shell_output: Any, boundary: str, args):
         shell_output.emit("Navigation halted: no matching files", 1)
         return
     first = boundary == "begin"
-    app_state.file_manager.load_file(present[0] if first else present[-1], last_sweep=not first)
+    index = present[0] if first else present[-1]
+    if case.current == index and case.data is not None:
+        sweep = 0 if first else case.data.nsweeps - 1
+        if case.data.sweep == sweep:
+            return
+    app_state.file_manager.load_file(index, last_sweep=not first)
 
 
 def _go_to_file(app_state, shell_output: Any, args):

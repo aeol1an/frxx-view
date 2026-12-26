@@ -51,8 +51,12 @@ class FileManager(QObject):
 
     def navigate(self, delta: int) -> bool:
         """Move through sweeps, crossing file boundaries as needed."""
-        halted = self.case.navigate_sweeps(delta)
-        self._publish_scan_change()
+        case = self.case
+        index, data = case.current, case.data
+        sweep = data.sweep if data is not None else None
+        halted = case.navigate_sweeps(delta)
+        if case.current != index or case.data is not data or getattr(case.data, "sweep", None) != sweep:
+            self._publish_scan_change()
         return halted
 
     def load_file(self, index: int, last_sweep: bool = False):

@@ -224,15 +224,56 @@ QuadGeometry normalize_quad(std::array<Point, 4>& quad) {
 	return is_convex(quad) ? QuadGeometry::reordered : QuadGeometry::unsupported;
 }
 
-bool contains(const std::array<Point, 4>& quad, const Point& point) {
-	bool positive = false;
-	bool negative = false;
-	for (std::size_t i = 0; i < quad.size(); ++i) {
-		const double value = cross(quad[i], quad[(i + 1) % 4], point);
-		positive |= value > 1e-12;
-		negative |= value < -1e-12;
+void fill_quad(
+	const ProcessedQuad& quad, int y0, int y1, std::uint8_t* pixels,
+	int image_height, py::ssize_t row_stride, py::ssize_t pixel_stride
+) {
+	struct Edge {
+		Point bottom;
+		Point top;
+		double slope;
+	};
+
+	std::array<Edge, 4> edges;
+	for (std::size_t i = 0; i < edges.size(); ++i) {
+		Point bottom = quad.vertices[i];
+		Point top = quad.vertices[(i + 1) % edges.size()];
+		if (bottom.y > top.y) {
+			std::swap(bottom, top);
+		}
+		const double dy = top.y - bottom.y;
+		edges[i] = {bottom, top, dy == 0 ? 0 : (top.x - bottom.x) / dy};
 	}
-	return !(positive && negative);
+
+	for (int y = y0; y < y1; ++y) {
+		const double center = y + 0.5;
+		double left = quad.x1;
+		double right = quad.x0 - 1.0;
+		for (const Edge& edge : edges) {
+			if (center < edge.bottom.y || center > edge.top.y) {
+				continue;
+			}
+			if (edge.bottom.y == edge.top.y) {
+				left = std::min({left, edge.bottom.x, edge.top.x});
+				right = std::max({right, edge.bottom.x, edge.top.x});
+			} else {
+				const double x = edge.bottom.x + (center - edge.bottom.y) * edge.slope;
+				left = std::min(left, x);
+				right = std::max(right, x);
+			}
+		}
+		if (left > right) {
+			continue;
+		}
+
+		// Match the original pixel-center convention, including shared edges.
+		const int first = static_cast<int>(std::max<double>(quad.x0, std::ceil(left - 0.5 - 1e-12)));
+		const int stop = static_cast<int>(std::min<double>(quad.x1, std::floor(right - 0.5 + 1e-12) + 1));
+		auto* row = pixels + (image_height - 1 - y) * row_stride;
+		for (int x = first; x < stop; ++x) {
+			std::copy(quad.color.begin(), quad.color.end(), row + x * pixel_stride);
+		}
+	}
 }
 
 std::uint8_t color_component(double value) {
@@ -498,15 +539,8 @@ bool render_fast(py::buffer renderer_buffer, const py::args& args) {
 				for (const ProcessedQuad& quad : visible) {
 					const int y0 = std::max(quad.y0, band_y0);
 					const int y1 = std::min(quad.y1, band_y1);
-					for (int y = y0; y < y1; ++y) {
-						for (int x = quad.x0; x < quad.x1; ++x) {
-							if (!contains(quad.vertices, Point{x + 0.5, y + 0.5})) {
-								continue;
-							}
-							const int buffer_row = image_height - 1 - y;
-							auto* pixel = pixels + buffer_row * buffer.strides[0] + x * buffer.strides[1];
-							std::copy(quad.color.begin(), quad.color.end(), pixel);
-						}
+					if (y0 < y1) {
+						fill_quad(quad, y0, y1, pixels, image_height, buffer.strides[0], buffer.strides[1]);
 					}
 				}
 			}
