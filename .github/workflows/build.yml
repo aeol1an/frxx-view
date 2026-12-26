@@ -100,11 +100,38 @@ jobs:
         with:
           persist-credentials: false
 
+      # Note on Linux aarch64 testing:
+      # cibuildwheel runs tests inside the manylinux_2_28 container (glibc 2.28),
+      # where PySide6 does not publish a compatible aarch64 wheel. We skip
+      # cibuildwheel's dependency-installing test on aarch64 and run a --no-deps
+      # C++ extension smoke test directly on the ubuntu-24.04-arm host below.
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.4
         env:
           CIBW_ARCHS_LINUX: ${{ matrix.arch }}
-          CIBW_TEST_COMMAND: frxxv --help
+          CIBW_TEST_COMMAND: ${{ matrix.arch == 'x86_64' && 'frxxv --help' || '' }}
+          CIBW_TEST_SKIP: ${{ matrix.arch == 'aarch64' && '*' || '' }}
+
+      - name: Smoke test Linux aarch64 C++ extensions (--no-deps)
+        if: ${{ matrix.arch == 'aarch64' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/smoke-venv"
+          VENV_PY="$RUNNER_TEMP/smoke-venv/bin/python"
+          VENV_PIP="$RUNNER_TEMP/smoke-venv/bin/pip"
+          PY_TAG=$("$VENV_PY" -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')")
+          WHEEL=$(ls wheelhouse/frxx_view-*-"${PY_TAG}"-*-manylinux*aarch64.whl | head -n 1)
+          if [[ -z "$WHEEL" ]]; then
+            echo "No manylinux aarch64 wheel found matching $PY_TAG in wheelhouse/"
+            ls -la wheelhouse/
+            exit 1
+          fi
+          "$VENV_PIP" install --quiet --no-deps "$WHEEL"
+          "$VENV_PY" - <<'PY'
+          from frxxv.quadmesh import quadmesh
+          from frxxv.ingest.file_types.dorade import rle_decode_core
+          assert hasattr(quadmesh, "draw_quad_mesh")
+          print("Loaded quadmesh and rle_decode_core successfully on aarch64")
+          PY
 
       - name: Smoke test quadmesh & NavigationToolbar across Matplotlib >= 3.10.9
         if: ${{ matrix.arch == 'x86_64' }}
