@@ -37,13 +37,20 @@ def ppi_factory(
     if panel_state.ylim is not None:
         y_center = (panel_state.ylim[0] + panel_state.ylim[1]) / 2
 
-    fig, ax, mesh, cb, grid = plotPPI(
+    ranges = data.rkm
+    azimuths = data.az
+    elevation = data.fixedAngle
+    cache = app_state.radial_geometry
+    geometry, bounds = cache.lookup(ranges, azimuths, elevation)
+
+    # Geometry: (xx, yy, corners).
+    fig, ax, mesh, cb, geometry = plotPPI(
         resolved.data,
         title=resolved.title,
         units=resolved.units,
-        rangesKM=data.rkm,
-        azimuths=data.az,
-        elevation=data.fixedAngle,
+        rangesKM=ranges,
+        azimuths=azimuths,
+        elevation=elevation,
         width=width_inches, 
         aspectRatioWH=width_inches/height_inches,
         dpi = dpi,
@@ -51,17 +58,20 @@ def ppi_factory(
         yCenter=y_center,
         clims=(resolved.vmin, resolved.vmax, resolved.nticks),
         cmap=resolved.cmap,
-        backend=False
+        backend=False,
+        geometry=geometry,
     )
     if no_product:
         cb.remove()
         cb = None
-    mesh.draw = RadialMeshDraw(mesh, data.rkm)
+    if bounds is None:
+        bounds = cache.store(ranges, azimuths, elevation, geometry)
+    mesh.draw = RadialMeshDraw(mesh, ranges, bounds)
     panel_state.fig      = fig
     panel_state.ax       = ax
     panel_state.plot     = mesh
     panel_state.cb       = cb
-    panel_state.grid     = grid
+    panel_state.grid     = geometry[:2]
     panel_state.displayed_data = resolved.data
     panel_state.xlim     = tuple(ax.get_xlim())
     panel_state.ylim     = tuple(ax.get_ylim())

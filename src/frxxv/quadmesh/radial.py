@@ -1,37 +1,29 @@
 """Screen-resolution radial meshes backed by the original Matplotlib artist."""
 
 import math
+from functools import cached_property
 
 import numpy as np
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.collections import QuadMesh
 
 
-class RadialMeshDraw:
-    """Cache a display mesh with angles on rows and range gates on columns.
-
-    The range centers must use the same distance units as the plotted axes.
-    """
-
+class RadialMeshBounds:
+    """Corner coordinates and viewport bounds shared by meshes on the same grid."""
     RAYS_PER_BLOCK = 16
     GATES_PER_BLOCK = 128
 
-    def __init__(self, mesh, ranges):
-        self.mesh = mesh
-        self.coordinates = mesh.get_coordinates()
-        self.gate_spacing = float(np.min(np.diff(ranges))) if len(ranges) > 1 else 0
-        self.source = None
-        self.color_style = None
-        self.display_mesh = None
+    def __init__(self, coordinates):
+        self.coordinates = coordinates
         self.ray_edges = self._block_edges(self.coordinates.shape[0] - 1, self.RAYS_PER_BLOCK)
         self.gate_edges = self._block_edges(self.coordinates.shape[1] - 1, self.GATES_PER_BLOCK)
-        self.block_bounds = None
 
     @staticmethod
     def _block_edges(count, block_size):
         return np.r_[np.arange(0, count, block_size), count]
 
-    def _build_block_bounds(self):
+    @cached_property
+    def block_bounds(self):
         starts = self.gate_edges[:-1]
         ends = self.gate_edges[1:]
         boxes = []
@@ -45,21 +37,63 @@ class RadialMeshDraw:
             boxes.append(np.stack((block_low, block_high), axis=1))
         return np.stack(boxes)
 
+
+class RadialGeometryCache:
+    """Keep one window's most recently used gate centers and corners."""
+
+    def __init__(self):
+        self.geometry = None
+        self.bounds = None
+
+    def lookup(self, ranges, azimuths, elevation):
+        if (
+            self.geometry is not None
+            and elevation == self.elevation
+            and ranges.dtype == self.ranges.dtype
+            and azimuths.dtype == self.azimuths.dtype
+            and np.array_equal(ranges, self.ranges)
+            and np.array_equal(azimuths, self.azimuths)
+        ):
+            return self.geometry, self.bounds
+        return None, None
+
+    def store(self, ranges, azimuths, elevation, geometry):
+        self.ranges = ranges.copy()
+        self.azimuths = azimuths.copy()
+        self.elevation = elevation
+        self.geometry = geometry
+        self.bounds = RadialMeshBounds(geometry[2])
+        return self.bounds
+
+
+class RadialMeshDraw:
+    """Cache a display mesh with angles on rows and range gates on columns.
+
+    The range centers must use the same distance units as the plotted axes.
+    """
+
+    def __init__(self, mesh, ranges, bounds=None):
+        self.mesh = mesh
+        self.coordinates = mesh.get_coordinates()
+        self.bounds = bounds if bounds is not None else RadialMeshBounds(self.coordinates)
+        self.gate_spacing = float(np.min(np.diff(ranges))) if len(ranges) > 1 else 0
+        self.source = None
+        self.color_style = None
+        self.display_mesh = None
+
     def _visible_window(self, stride):
-        full = (0, self.ray_edges[-1], 0, self.gate_edges[-1])
+        bounds = self.bounds
+        full = (0, bounds.ray_edges[-1], 0, bounds.gate_edges[-1])
         clip = self.mesh.get_clip_box()
-        if not self.mesh.get_clip_on() or clip is None or stride > self.GATES_PER_BLOCK:
+        if not self.mesh.get_clip_on() or clip is None or stride > bounds.GATES_PER_BLOCK:
             return full
 
         x0, y0, x1, y1 = clip.extents
         # Agg rounds its clip rectangle to whole pixels.
         corners = [(x0 - 1, y0 - 1), (x0 - 1, y1 + 1), (x1 + 1, y0 - 1), (x1 + 1, y1 + 1)]
         viewport = self.mesh.get_transform().inverted().transform(corners)
-        if self.block_bounds is None:
-            self.block_bounds = self._build_block_bounds()
-
-        low = self.block_bounds[:, :, 0]
-        high = self.block_bounds[:, :, 1]
+        low = bounds.block_bounds[:, :, 0]
+        high = bounds.block_bounds[:, :, 1]
         visible = np.all((low <= viewport.max(axis=0)) & (high >= viewport.min(axis=0)), axis=-1)
         rays, gates = np.nonzero(visible)
         if not len(rays):
@@ -67,8 +101,8 @@ class RadialMeshDraw:
 
         # Keep a rectangular window so each panel still makes one mesh draw.
         return (
-            self.ray_edges[rays.min()], self.ray_edges[rays.max() + 1],
-            self.gate_edges[gates.min()], self.gate_edges[gates.max() + 1],
+            bounds.ray_edges[rays.min()], bounds.ray_edges[rays.max() + 1],
+            bounds.gate_edges[gates.min()], bounds.gate_edges[gates.max() + 1],
         )
 
     def _gate_stride(self):

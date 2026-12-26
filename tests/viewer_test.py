@@ -274,6 +274,40 @@ def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
     assert drawer.display_mesh is None
 
 
+def test_ppi_geometry_reuse_and_shape_validation(products, windows):
+    import pytest
+
+    from frxx.viz.plotMoments import plotPPI
+
+    moment, _ = products
+    alias = moment.with_name("cfrad.frxxM.alias.nc")
+    alias.symlink_to(moment.name)
+    state = windows(moment.parent, backend="frxx")
+    panel = state.panels[0]
+    original_plot = panel.plot
+    original_grid = panel.grid
+    original_bounds = original_plot.draw.bounds
+
+    state.file_manager.load_file(state.case.files.index(alias))
+
+    assert panel.grid[0] is original_grid[0]
+    assert panel.grid[1] is original_grid[1]
+    assert panel.plot.get_coordinates() is original_plot.get_coordinates()
+    assert state.radial_geometry.geometry[2] is panel.plot.get_coordinates()
+    assert panel.plot.draw.bounds is original_bounds
+    assert panel.plot.draw is not original_plot.draw
+
+    data = state.scan_data
+    xx, yy = panel.grid
+    corners = panel.plot.get_coordinates()
+    with pytest.raises(ValueError, match="xx and yy must both match"):
+        plotPPI(panel.displayed_data, "DBZ", "dBZ", data.rkm, data.az, data.fixedAngle,
+                backend=False, geometry=(xx, yy[:, :-1], corners))
+    with pytest.raises(ValueError, match="corners do not match"):
+        plotPPI(panel.displayed_data, "DBZ", "dBZ", data.rkm, data.az, data.fixedAngle,
+                backend=False, geometry=(xx, yy, corners[:, :-1]))
+
+
 def test_quadmesh_scanlines_match_pixel_centers(app):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure

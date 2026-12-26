@@ -174,7 +174,7 @@ class FrxxFile(FileIngestible):
             sweep = flags[self._sweep_slice(index)]
             if lower is None or lower.dtype != np.uint32 or lower.shape != sweep.shape:
                 raise ValueError(f"Invalid mask edit for sweep {index}")
-            sweep &= np.uint64(masks.FRXXV_BITS)
+            sweep &= np.uint64(masks.FRXXV_BITS | masks.USER_BITS)
             sweep |= lower
         if current_flags is not None:
             if current_flags.shape != flags[self.ray_slice].shape:

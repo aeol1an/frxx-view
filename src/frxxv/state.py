@@ -136,6 +136,7 @@ class AppState(WindowState):
         from frxxv.ingest.registry import create_case
         from frxxv.ingest.case_types.frxx_case import FrxxCase
         from frxxv.plotting.ppi import ppi_factory
+        from frxxv.quadmesh.radial import RadialGeometryCache
         from frxxv.shell.moments import COMMANDS
         from frxxv.windows.data_window import DataWindow
 
@@ -154,6 +155,8 @@ class AppState(WindowState):
             self._layout = USER_CONFIG.user_config["SPECTA_DEFAULT_LAYOUT"]
             self.range_window = RangeWindow(self)
             factory = spectra_factory
+        else:
+            self.radial_geometry = RadialGeometryCache()
         self.file_manager: "FileManager" = FileManager(self, self)
         self.file_manager.set_case(self.case, initial_index=initial_index)
 

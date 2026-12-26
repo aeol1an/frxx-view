@@ -46,7 +46,7 @@ class MaskController(QObject):
         combined = flags.copy()
         lower = self._lower_edit()
         if lower is not None:
-            combined &= np.uint64(masks.FRXXV_BITS)
+            combined &= np.uint64(masks.FRXXV_BITS | masks.USER_BITS)
             combined |= lower
         return combined
 
