@@ -81,60 +81,22 @@ jobs:
           PY
 
   linux:
-    name: Linux (${{ matrix.name }})${{ matrix.arch == 'x86_64' && ' + quadmesh smoke' || '' }}
+    name: Linux (manylinux-x86_64) + quadmesh smoke
     needs: check-frxx-pypi
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: manylinux-x86_64
-            os: ubuntu-24.04
-            arch: x86_64
-          - name: manylinux-aarch64
-            os: ubuntu-24.04-arm
-            arch: aarch64
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # Note on Linux aarch64 testing:
-      # cibuildwheel runs tests inside the manylinux_2_28 container (glibc 2.28),
-      # where PySide6 does not publish a compatible aarch64 wheel. We skip
-      # cibuildwheel's dependency-installing test on aarch64 and run a --no-deps
-      # C++ extension smoke test directly on the ubuntu-24.04-arm host below.
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.4
         env:
-          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
-          CIBW_TEST_COMMAND: ${{ matrix.arch == 'x86_64' && 'frxxv --help' || '' }}
-          CIBW_TEST_SKIP: ${{ matrix.arch == 'aarch64' && '*' || '' }}
-
-      - name: Smoke test Linux aarch64 C++ extensions (--no-deps)
-        if: ${{ matrix.arch == 'aarch64' }}
-        run: |
-          python3 -m venv "$RUNNER_TEMP/smoke-venv"
-          VENV_PY="$RUNNER_TEMP/smoke-venv/bin/python"
-          VENV_PIP="$RUNNER_TEMP/smoke-venv/bin/pip"
-          PY_TAG=$("$VENV_PY" -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')")
-          WHEEL=$(ls wheelhouse/frxx_view-*-"${PY_TAG}"-*-manylinux*aarch64.whl | head -n 1)
-          if [[ -z "$WHEEL" ]]; then
-            echo "No manylinux aarch64 wheel found matching $PY_TAG in wheelhouse/"
-            ls -la wheelhouse/
-            exit 1
-          fi
-          "$VENV_PIP" install --quiet --no-deps "$WHEEL"
-          "$VENV_PY" - <<'PY'
-          from frxxv.quadmesh import quadmesh
-          from frxxv.ingest.file_types.dorade import rle_decode_core
-          assert hasattr(quadmesh, "draw_quad_mesh")
-          print("Loaded quadmesh and rle_decode_core successfully on aarch64")
-          PY
+          CIBW_ARCHS_LINUX: x86_64
+          CIBW_TEST_COMMAND: frxxv --help
 
       - name: Smoke test quadmesh & NavigationToolbar across Matplotlib >= 3.10.9
-        if: ${{ matrix.arch == 'x86_64' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/mpl-smoke"
           VENV_PY="$RUNNER_TEMP/mpl-smoke/bin/python"
@@ -262,20 +224,18 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: frxx-view-${{ matrix.name }}
+          name: frxx-view-manylinux-x86_64
           path: wheelhouse/*.whl
           retention-days: 3
           if-no-files-found: error
 
       - name: Build source distribution
-        if: ${{ matrix.arch == 'x86_64' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/sdist-venv"
           "$RUNNER_TEMP/sdist-venv/bin/pip" install --quiet build
           "$RUNNER_TEMP/sdist-venv/bin/python" -m build --sdist --outdir dist-sdist
 
       - uses: actions/upload-artifact@v7
-        if: ${{ matrix.arch == 'x86_64' }}
         with:
           name: frxx-view-sdist
           path: dist-sdist/*.tar.gz
@@ -283,20 +243,10 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows (${{ matrix.name }})
+    name: Windows (win-amd64)
     needs: check-frxx-pypi
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: win-amd64
-            os: windows-2022
-            arch: AMD64
-          - name: win-arm64
-            os: windows-11-arm
-            arch: ARM64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -307,42 +257,17 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: ${{ matrix.arch == 'ARM64' && 'arm64' || 'x64' }}
+          arch: x64
 
-      # Note on Windows ARM64 testing:
-      # cibuildwheel installs all runtime dependencies before running CIBW_TEST_COMMAND.
-      # Third-party packages (such as PySide6/Qt and netCDF4 via frxx) may not publish
-      # prebuilt win_arm64 wheels on PyPI for every Python version. We skip
-      # cibuildwheel's dependency-installing test on win_arm64 and run a --no-deps
-      # C++ extension import smoke test directly below instead.
       - name: Build wheels
         uses: pypa/cibuildwheel@v3.4
         env:
-          CIBW_ARCHS_WINDOWS: ${{ matrix.arch }}
-          CIBW_TEST_COMMAND: ${{ matrix.arch == 'AMD64' && 'frxxv --help' || '' }}
-          CIBW_TEST_SKIP: ${{ matrix.arch == 'ARM64' && '*' || '' }}
-
-      - name: Smoke test Windows ARM64 C++ extensions (--no-deps)
-        if: ${{ matrix.arch == 'ARM64' }}
-        shell: pwsh
-        run: |
-          $tag = python -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')"
-          $wheel = Get-ChildItem -Path wheelhouse -Filter "frxx_view-*-$tag-*-win_arm64.whl" | Select-Object -First 1
-          if (-not $wheel) {
-            throw "No win_arm64 wheel found matching $tag in wheelhouse/"
-          }
-          python -m venv "$env:RUNNER_TEMP\smoke-venv"
-          & "$env:RUNNER_TEMP\smoke-venv\Scripts\pip.exe" install --no-deps $wheel.FullName
-          & "$env:RUNNER_TEMP\smoke-venv\Scripts\python.exe" -c @"
-          from frxxv.quadmesh import quadmesh
-          from frxxv.ingest.file_types.dorade import rle_decode_core
-          assert hasattr(quadmesh, 'draw_quad_mesh')
-          print('Loaded quadmesh and rle_decode_core successfully')
-          "@
+          CIBW_ARCHS_WINDOWS: AMD64
+          CIBW_TEST_COMMAND: frxxv --help
 
       - uses: actions/upload-artifact@v7
         with:
-          name: frxx-view-${{ matrix.name }}
+          name: frxx-view-win-amd64
           path: wheelhouse/*.whl
           retention-days: 3
           if-no-files-found: error
