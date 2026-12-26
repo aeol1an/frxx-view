@@ -16,7 +16,7 @@ jobs:
   check-frxx-pypi:
     name: Check frxx on PyPI
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +27,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pypi-check"
           "$RUNNER_TEMP/pypi-check/bin/pip" install --quiet packaging
           "$RUNNER_TEMP/pypi-check/bin/python" - <<'PY'
-          import json, pathlib, sys, tomllib, urllib.request
+          import json, pathlib, sys, time, tomllib, urllib.request
           from packaging.requirements import Requirement
           from packaging.version import Version
 
@@ -38,28 +38,46 @@ jobs:
               sys.exit("Could not find an 'frxx' dependency in pyproject.toml.")
           req = frxx_reqs[0]
 
-          with urllib.request.urlopen("https://pypi.org/pypi/frxx/json", timeout=30) as resp:
-              data = json.load(resp)
+          def find_matching_release():
+              with urllib.request.urlopen("https://pypi.org/pypi/frxx/json", timeout=30) as resp:
+                  data = json.load(resp)
+              matching = []
+              for ver_str, files in data.get("releases", {}).items():
+                  if not files or all(f.get("yanked", False) for f in files):
+                      continue
+                  try:
+                      ver = Version(ver_str)
+                  except Exception:
+                      continue
+                  if req.specifier.contains(ver, prereleases=False):
+                      matching.append(ver)
+              return max(matching) if matching else None
 
-          matching = []
-          for ver_str, files in data.get("releases", {}).items():
-              if not files or all(f.get("yanked", False) for f in files):
-                  continue
-              try:
-                  ver = Version(ver_str)
-              except Exception:
-                  continue
-              if req.specifier.contains(ver, prereleases=False):
-                  matching.append(ver)
+          max_wait_seconds = 30 * 60
+          poll_interval_seconds = 60
+          start = time.monotonic()
 
-          if not matching:
-              sys.exit(
-                  f"No non-yanked release of '{req}' found on PyPI. "
-                  f"Publish the required frxx version (sdist or wheels) to PyPI first."
+          while True:
+              latest = find_matching_release()
+              if latest is not None:
+                  print(f"Found matching frxx release on PyPI for '{req}': {latest}", flush=True)
+                  break
+
+              elapsed = time.monotonic() - start
+              remaining = max_wait_seconds - elapsed
+              if remaining <= 0:
+                  sys.exit(
+                      f"No non-yanked release of '{req}' found on PyPI after waiting 30 minutes. "
+                      f"Publish the required frxx version (sdist or wheels) to PyPI first."
+                  )
+
+              sleep_for = min(poll_interval_seconds, remaining)
+              print(
+                  f"'{req}' not on PyPI yet; retrying in {int(sleep_for)}s "
+                  f"({int(remaining)}s remaining)...",
+                  flush=True,
               )
-
-          latest = max(matching)
-          print(f"Found matching frxx release on PyPI for '{req}': {latest}")
+              time.sleep(sleep_for)
           PY
 
   linux:
