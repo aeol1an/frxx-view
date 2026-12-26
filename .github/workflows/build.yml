@@ -80,21 +80,15 @@ jobs:
               time.sleep(sleep_for)
           PY
 
-  linux:
-    name: Linux (manylinux-x86_64) + quadmesh smoke
+  mpl-smoke:
+    name: Matplotlib smoke (quadmesh & NavigationToolbar)
     needs: check-frxx-pypi
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v3.4
-        env:
-          CIBW_ARCHS_LINUX: x86_64
-          CIBW_TEST_COMMAND: frxxv --help
 
       - name: Smoke test quadmesh & NavigationToolbar across Matplotlib >= 3.10.9
         run: |
@@ -102,17 +96,9 @@ jobs:
           VENV_PY="$RUNNER_TEMP/mpl-smoke/bin/python"
           VENV_PIP="$RUNNER_TEMP/mpl-smoke/bin/pip"
 
-          PY_TAG=$("$VENV_PY" -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')")
-          WHEEL=$(ls wheelhouse/frxx_view-*-"${PY_TAG}"-*-manylinux*x86_64.whl | head -n 1)
-          if [[ -z "$WHEEL" ]]; then
-            echo "No manylinux x86_64 wheel found for $PY_TAG"
-            ls -la wheelhouse/
-            exit 1
-          fi
-
-          # Install the built wheel without pulling PySide6/frxx so we isolate the
+          # Build and install frxx-view without pulling PySide6/frxx so we isolate the
           # C++ quadmesh hook and Matplotlib's NavigationToolbar2 cursor internals.
-          "$VENV_PIP" install --quiet --no-deps "$WHEEL"
+          "$VENV_PIP" install --quiet --no-deps .
           "$VENV_PIP" install --quiet packaging numpy
 
           VERSIONS=$("$VENV_PY" - <<'PY'
@@ -222,6 +208,22 @@ jobs:
           PY
           done
 
+  linux:
+    name: Linux (manylinux-x86_64)
+    needs: mpl-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@v3.4
+        env:
+          CIBW_ARCHS_LINUX: x86_64
+          CIBW_TEST_COMMAND: frxxv --help
+
       - uses: actions/upload-artifact@v7
         with:
           name: frxx-view-manylinux-x86_64
@@ -244,7 +246,7 @@ jobs:
 
   windows:
     name: Windows (win-amd64)
-    needs: check-frxx-pypi
+    needs: mpl-smoke
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -274,7 +276,7 @@ jobs:
 
   macos:
     name: macOS (arm64 + x86_64)
-    needs: check-frxx-pypi
+    needs: mpl-smoke
     runs-on: macos-15
     timeout-minutes: 60
     env:
