@@ -1,4 +1,3 @@
 ## Release Notes
 
-- Hyper optimized plotting!
-- frxx --qciq
+- Improved iq qc with json
