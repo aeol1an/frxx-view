@@ -45,7 +45,16 @@ class InteractionManager:
                 self.stop(name, reason=reason)
 
     def _on_scan_changed(self):
+        from frxxv.ingest.case_types.frxx_case import FrxxCase, FrxxTrack
+
+        if self.masks.has_unsaved_changes():
+            self.window.shell_output.emit(
+                "Unsaved mask changes were lost on data change",
+                1,
+            )
+        is_frxx = isinstance(self.window.state.case, (FrxxCase, FrxxTrack))
+        if not is_frxx:
+            self.stop("mask", reason="scan_changed")
         # The incoming sweep can have a different grid shape.
-        self.stop("mask", reason="scan_changed")
         self.stop_all(scope="scan", reason="scan_changed")
         self.masks.clear()

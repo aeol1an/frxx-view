@@ -57,6 +57,13 @@ class ShellParser:
 PARSER = ShellParser()
 FRAME_ACTIONS = frozenset({"q", "widen", "shrink"})
 FRAME_COMMANDS = FRAME_ACTIONS | {"help"}
+
+
+def replot_panels(app_state, _interaction_manager, shell_output, command):
+    if command.args:
+        shell_output.emit(":replot does not accept arguments", 1)
+        return
+    app_state.main_window.panel_grid._update_all_panels()
 CommandHandler = Callable[[Any, Any, Any, ParsedCommand], None]
 
 

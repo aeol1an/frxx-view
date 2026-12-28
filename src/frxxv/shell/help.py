@@ -106,9 +106,14 @@ COMMANDS = {
     },
     "Linked moments": {
         "data_window_type": "spectra",
-        "cmds": ((":resolvemoments", "find matching frxx moment files",
-                  "Usage: :resolvemoments FIELD\n"
-                  "Find the moment directories in this field's recipe and match files by name."),),
+        "cmds": (
+            (":resolvemoments", "find matching frxx moment files",
+             "Usage: :resolvemoments FIELD\n"
+             "Find the moment directories in this field's recipe and match files by name."),
+            (":terrain", "toggle terrain-adjusted beam height (AGL vs ARL)",
+             "Usage: :terrain\n"
+             "Toggle terrain elevation lookups for the right-hand beam height axis."),
+        ),
     },
     "Linked spectra": {
         "data_window_type": "moments",
@@ -119,6 +124,14 @@ COMMANDS = {
     "Navigation": {
         "data_window_type": ("moments", "spectra"),
         "cmds": (
+            (
+                ":replot",
+                "replot all panels",
+                'Usage:\n'
+                '  :replot\n'
+                '\n'
+                'Rebuilds every panel from scratch (for example, to refresh terrain heights after zooming).',
+            ),
             (
                 ":+",
                 "move forward by sweeps",

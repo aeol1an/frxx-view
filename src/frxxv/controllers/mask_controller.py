@@ -5,6 +5,7 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QObject, Signal
 
 from frxx import masks
+from frxxv.config import LAYOUTS
 from frxxv.controllers.edit_manager import MASK_PRODUCT
 
 
@@ -15,7 +16,10 @@ class MaskController(QObject):
         super().__init__(window)
         self.window = window
         self._mask: NDArray[np.uint64] | None = None
+        self._source_mask: NDArray[np.uint64] | None = None
+        self._last_lower: NDArray[np.uint32] | None = None
         self._boundary_active = False
+        self.display_bits: int | None = None
 
     def _flags(self) -> NDArray[np.uint64] | None:
         if self._mask is None:
@@ -25,9 +29,11 @@ class MaskController(QObject):
             data = state.panels[0].displayed_data
             if source is not None:
                 self._mask = np.array(source, dtype=np.uint64, copy=True)
+                self._source_mask = self._mask.copy()
             elif data is not None:
                 shape = (len(scan.az), data.shape[1]) if state.type == "ppi" and scan is not None else data.shape
                 self._mask = np.zeros(shape, dtype=np.uint64)
+                self._source_mask = self._mask.copy()
             if self._mask is not None:
                 self._boundary_active = bool(np.any(masks.hidden(self._mask, masks.OUTSIDE_BND)))
         return self._mask
@@ -48,16 +54,88 @@ class MaskController(QObject):
             return None
         combined = flags.copy()
         lower = self._lower_edit()
+        self._last_lower = lower
         if lower is not None:
             combined &= np.uint64(masks.FRXXV_BITS | masks.USER_BITS)
             combined |= lower
         return combined
 
+    def has_unsaved_changes(self) -> bool:
+        if self._mask is None or self._source_mask is None:
+            return False
+        current = self._mask.copy()
+        if self._last_lower is not None and self._last_lower.shape == current.shape:
+            current &= np.uint64(masks.FRXXV_BITS | masks.USER_BITS)
+            current |= self._last_lower
+        return not np.array_equal(current, self._source_mask)
+
     def refresh(self):
         """Publish the combined mask after an edit or viewer flag change."""
         flags = self.mask
         if flags is not None:
+            if self.display_bits is not None:
+                self.apply_visible(flags)
             self.changed.emit(flags)
+
+    def _visible_panel_indices(self) -> range:
+        state = self.window.state
+        visible = len(LAYOUTS.get(state.layout, LAYOUTS["2x2"]))
+        return range(min(visible, len(state.panels)))
+
+    def _draw_panel(self, panel_index: int):
+        panel_frame = self.window.panel_grid.panels[panel_index]
+        if panel_frame.canvas is not None:
+            panel_frame.canvas.draw_idle()
+
+    def apply_panel(self, panel_index: int, combined_mask: NDArray[np.uint64] | None = None):
+        """Apply the active display mask to one panel."""
+        if self.display_bits is None:
+            return
+        panel_state = self.window.state.panels[panel_index]
+        if panel_state.plot is None or panel_state.displayed_data is None:
+            return
+        if combined_mask is None:
+            combined_mask = self.mask
+        if combined_mask is None:
+            return
+
+        data = panel_state.displayed_data
+        # PPI plots show at most one rotation, while the mask covers the full sweep.
+        hidden = masks.hidden(combined_mask[:data.shape[0]], self.display_bits)
+        if hidden.shape != data.shape:
+            return
+        original_hidden = np.ma.getmaskarray(data)
+        display_data = np.ma.array(
+            np.ma.getdata(data),
+            mask=np.logical_or(original_hidden, hidden),
+            copy=True,
+        )
+        panel_state.plot.set_array(display_data)
+        self._draw_panel(panel_index)
+
+    def apply_visible(self, combined_mask: NDArray[np.uint64] | None = None):
+        """Apply the active display mask to every currently visible panel."""
+        if self.display_bits is None:
+            return
+        if combined_mask is None:
+            combined_mask = self.mask
+        if combined_mask is None:
+            return
+        for panel_index in self._visible_panel_indices():
+            self.apply_panel(panel_index, combined_mask)
+
+    def enable_display(self, bits: int = masks.ALL_BITS):
+        self.display_bits = bits
+        self.apply_visible()
+
+    def disable_display(self):
+        self.display_bits = None
+        for panel_index in self._visible_panel_indices():
+            panel_state = self.window.state.panels[panel_index]
+            if panel_state.plot is None or panel_state.displayed_data is None:
+                continue
+            panel_state.plot.set_array(panel_state.displayed_data)
+            self._draw_panel(panel_index)
 
     @property
     def boundary_selection(self) -> NDArray[np.bool_] | None:
@@ -101,4 +179,6 @@ class MaskController(QObject):
     def clear(self):
         """Forget interactive edits so the next sweep starts from its file flags."""
         self._mask = None
+        self._source_mask = None
+        self._last_lower = None
         self._boundary_active = False

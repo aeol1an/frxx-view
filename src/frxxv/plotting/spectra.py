@@ -1,6 +1,8 @@
 """Range–Doppler panels for the currently selected spectra radial."""
 
+import math
 import numpy as np
+from matplotlib.backend_bases import MouseButton
 
 from frxx.viz.plotSpectra import plotRangeDoppler, updateRangeDopplerAxesText
 
@@ -9,7 +11,10 @@ class RangeWindow:
     def __init__(self, state):
         self.state = state
         self.ranges = np.array([])
+        self.edges = np.array([])
         self.first = self.stop = 0
+        self.low = self.high = 0.0
+        self._drag = None
 
     def prepare(self, ranges):
         if np.array_equal(self.ranges, ranges):
@@ -19,10 +24,47 @@ class RangeWindow:
         self.edges = (np.r_[ranges[0] - steps[0] / 2, ranges[:-1] + steps / 2, ranges[-1] + steps[-1] / 2]
                       if steps.size else np.array([ranges[0] - 0.5, ranges[0] + 0.5]))
         self.first, self.stop = 0, len(ranges)
+        self.low, self.high = float(self.edges[0]), float(self.edges[-1])
+        self._drag = None
 
     @property
     def limits(self):
-        return self.edges[self.first], self.edges[self.stop]
+        return self.low, self.high
+
+    def _is_plot_axes(self, axes) -> bool:
+        if axes is None:
+            return False
+        for panel in self.state.panels:
+            if panel.cb is not None and axes is panel.cb.ax:
+                return False
+            if panel.ax is not None and (
+                axes is panel.ax or axes in panel.ax.get_shared_x_axes().get_siblings(panel.ax)
+            ):
+                return True
+        return False
+
+    def _fractional_low(self) -> float:
+        return float(np.interp(self.low, self.edges, np.arange(len(self.edges), dtype=np.float64)))
+
+    def _is_grid_aligned(self) -> bool:
+        tol = 1e-9 * max(1.0, abs(float(self.edges[-1] - self.edges[0])))
+        return (
+            abs(self.low - float(self.edges[self.first])) <= tol
+            and abs(self.high - float(self.edges[self.stop])) <= tol
+        )
+
+    def _sync_limits_from_grid(self):
+        self.low = float(self.edges[self.first])
+        self.high = float(self.edges[self.stop])
+
+    def _snap_to_nearest(self):
+        if self._is_grid_aligned():
+            return
+        n = len(self.ranges)
+        width = max(1, min(n, self.stop - self.first))
+        first = max(0, min(int(round(self._fractional_low())), n - width))
+        self.first, self.stop = first, first + width
+        self._sync_limits_from_grid()
 
     def _redraw(self):
         for panel in self.state.panels:
@@ -33,14 +75,22 @@ class RangeWindow:
     def shift(self, direction):
         if not len(self.ranges):
             return
+        n = len(self.ranges)
         width = self.stop - self.first
-        self.first = max(0, min(self.first + direction, len(self.ranges) - width))
+        if not self._is_grid_aligned():
+            f_low = self._fractional_low()
+            first = math.ceil(f_low) if direction > 0 else math.floor(f_low)
+        else:
+            first = self.first + direction
+        self.first = max(0, min(first, n - width))
         self.stop = self.first + width
+        self._sync_limits_from_grid()
         self._redraw()
 
     def scroll(self, event):
-        if event.inaxes is None or not event.step or not len(self.ranges):
+        if not self._is_plot_axes(event.inaxes) or not event.step or not len(self.ranges) or self._drag is not None:
             return
+        self._snap_to_nearest()
         n = len(self.ranges)
         for _ in range(min(n, max(1, int(abs(event.step))))):
             width = self.stop - self.first
@@ -55,10 +105,47 @@ class RangeWindow:
                     self.stop += 1
                 else:
                     self.first -= 1
+        self._sync_limits_from_grid()
         self._redraw()
 
+    def _start_pan(self, event):
+        if event.button != MouseButton.LEFT:
+            return
+        self._drag = None
+        if event.dblclick or not self._is_plot_axes(event.inaxes) or not len(self.ranges):
+            return
+        self._drag = (event.y, self.low, self.high - self.low, event.inaxes)
+
+    def _pan(self, event):
+        if self._drag is None:
+            return
+        if event.buttons is not None and MouseButton.LEFT not in event.buttons:
+            self._drag = None
+            return
+        start_y, low, span, axes = self._drag
+        height = axes.bbox.height
+        if height <= 0:
+            return
+        delta = (start_y - event.y) * span / height
+        first_edge, last_edge = float(self.edges[0]), float(self.edges[-1])
+        new_low = max(first_edge, min(low + delta, last_edge - span))
+        new_high = new_low + span
+        if (new_low, new_high) != (self.low, self.high):
+            self.low, self.high = new_low, new_high
+            self._redraw()
+
+    def _end_pan(self, event):
+        if event.button == MouseButton.LEFT:
+            self._drag = None
+
     def connect(self, canvas):
-        return [canvas.mpl_connect("scroll_event", self.scroll)]
+        callbacks = (
+            ("scroll_event", self.scroll),
+            ("button_press_event", self._start_pan),
+            ("motion_notify_event", self._pan),
+            ("button_release_event", self._end_pan),
+        )
+        return [canvas.mpl_connect(event, handler) for event, handler in callbacks]
 
 
 def _make_spectra_double_click_handler(panel_state, app_state):
@@ -139,9 +226,9 @@ def spectra_factory(panel_state, state, width_inches, height_inches, dpi, window
         file.az[file.ray], file.el[file.ray], file.altitude, file.latitude, file.longitude,
         width=max(2, width_inches), aspectRatioWH=width_inches / height_inches,
         cmap=resolved.cmap, clims=(resolved.vmin, resolved.vmax, resolved.nticks),
-        dpi=dpi, backend=False,
+        dpi=dpi, backend=False, useTopo=getattr(state, "use_topo", False),
+        ylim=state.range_window.limits,
     )
-    ax.set_ylim(state.range_window.limits)
     panel_state.fig, panel_state.ax, panel_state.plot, panel_state.cb = fig, ax, plot, cb
     panel_state.grid, panel_state.displayed_data = None, resolved.data
     panel_state.xlim, panel_state.ylim = ax.get_xlim(), ax.get_ylim()

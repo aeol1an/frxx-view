@@ -153,6 +153,7 @@ class AppState(WindowState):
             self.type = window_type = "spectra"
             self._layout = USER_CONFIG.user_config["SPECTA_DEFAULT_LAYOUT"]
             self.range_window = RangeWindow(self)
+            self.use_topo = False
             factory = spectra_factory
         self.file_manager: "FileManager" = FileManager(self, self)
         self.file_manager.set_case(self.case, initial_index=initial_index)

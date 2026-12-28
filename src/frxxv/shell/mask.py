@@ -15,57 +15,10 @@ class MaskSession:
     shell_output: Any
     manager: Any
     bits: int = masks.ALL_BITS
-    field_callback: Any = None
-    scope: str = "scan"
-
-    def update(self, combined_mask):
-        """Apply the current aggregate mask to every panel's data artist."""
-        for panel_index in range(len(self.manager.window.state.panels)):
-            self._apply_panel(panel_index, combined_mask)
-
-    def reapply_panel(self, panel_index: int):
-        """Reapply masking after a product change replaces a panel plot."""
-        combined_mask = self.manager.masks.mask
-        if combined_mask is not None:
-            self._apply_panel(panel_index, combined_mask)
-
-    def _apply_panel(self, panel_index: int, combined_mask):
-        panel_state = self.manager.window.state.panels[panel_index]
-        if panel_state.plot is None or panel_state.displayed_data is None:
-            return
-
-        data = panel_state.displayed_data
-        # PPI plots show at most one rotation, while the mask covers the full sweep.
-        hidden = masks.hidden(combined_mask[:data.shape[0]], self.bits)
-        original_hidden = np.ma.getmaskarray(data)
-        display_data = np.ma.array(
-            np.ma.getdata(data),
-            mask=np.logical_or(original_hidden, hidden),
-            copy=True,
-        )
-        panel_state.plot.set_array(display_data)
-        self._draw_panel(panel_index)
+    scope: str = "window"
 
     def close(self, reason: str):
-        try:
-            self.manager.masks.changed.disconnect(self.update)
-        except (RuntimeError, TypeError):
-            pass
-        try:
-            self.manager.window.state.panel_field_changed.disconnect(
-                self.field_callback
-            )
-        except (RuntimeError, TypeError):
-            pass
-
-        for panel_index, panel_state in enumerate(
-            self.manager.window.state.panels
-        ):
-            if panel_state.plot is None or panel_state.displayed_data is None:
-                continue
-            panel_state.plot.set_array(panel_state.displayed_data)
-            self._draw_panel(panel_index)
-
+        self.manager.masks.disable_display()
         message = (
             "Mask display disabled after sweep change"
             if reason == "scan_changed"
@@ -73,14 +26,9 @@ class MaskSession:
         )
         self.shell_output.emit(message, 0)
 
-    def _draw_panel(self, panel_index: int):
-        panel_frame = self.manager.window.panel_grid.panels[panel_index]
-        if panel_frame.canvas is not None:
-            panel_frame.canvas.draw_idle()
-
 
 def display_mask(app_state, interaction_manager, shell_output: Any, *args: str):
-    """Toggle the combined mask display on every panel."""
+    """Toggle the combined mask display on every visible panel."""
     manager = interaction_manager
     bits = masks.ALL_BITS if not args else 0
     for name in args:
@@ -94,22 +42,18 @@ def display_mask(app_state, interaction_manager, shell_output: Any, *args: str):
         manager.stop("mask", reason="toggle")
         return
 
-    combined_mask = manager.masks.mask
-    if combined_mask is None:
+    if manager.masks.mask is None:
         shell_output.emit("No panel data available for mask display", 1)
         return
 
     if active is not None:
         active.bits = bits
-        active.update(combined_mask)
+        manager.masks.enable_display(bits)
         return
 
     session = MaskSession(app_state, shell_output, manager, bits=bits)
-    session.field_callback = session.reapply_panel
-    manager.masks.changed.connect(session.update)
-    manager.window.state.panel_field_changed.connect(session.field_callback)
     manager.start("mask", session)
-    session.update(combined_mask)
+    manager.masks.enable_display(bits)
     shell_output.emit("Mask display enabled", 0)
 
 

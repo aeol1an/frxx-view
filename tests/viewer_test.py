@@ -135,7 +135,13 @@ def test_spectra_controls_and_paired_navigation(products, windows, monkeypatch):
     from frxx.viz import plotSpectra
     from frxxv.ingest.registry import create_case
 
-    monkeypatch.setattr(plotSpectra, "beamHeightWithRadarHeight", lambda ranges, *args: ranges * 10)
+    topo_calls = []
+
+    def fake_beam_height(ranges, *args, useTopo=True, **kwargs):
+        topo_calls.append(useTopo)
+        return ranges * 10
+
+    monkeypatch.setattr(plotSpectra, "beamHeightWithRadarHeight", fake_beam_height)
     moment, spectrum = products
     case = create_case("frxx", moment.parent, momentdir=moment.parent, spectradir=spectrum.parent)
     assert case.moment_files[2] is None
@@ -143,6 +149,17 @@ def test_spectra_controls_and_paired_navigation(products, windows, monkeypatch):
     moment_state = windows(moment.parent, backend="frxx", case=case.track("moments"))
     spectra_state = windows(spectrum.parent, backend="frxx", case=case.track("spectra"))
     moment_state.file_manager.sync_position()
+
+    assert spectra_state.use_topo is False
+    assert topo_calls and all(v is False for v in topo_calls)
+    spectra_state.main_window._run_command(":terrain")
+    assert spectra_state.use_topo is True
+    assert "Terrain on" in spectra_state.main_window.shell.output.toPlainText()
+    assert topo_calls[-1] is True
+    spectra_state.main_window._run_command(":terrain")
+    assert spectra_state.use_topo is False
+    assert "Terrain off" in spectra_state.main_window.shell.output.toPlainText()
+    assert topo_calls[-1] is False
 
     assert spectra_state.layout == "1x1"
     assert [panel.product.registered_name for panel in spectra_state.panels] == [
@@ -363,9 +380,20 @@ def test_displaymask_uses_plotted_rotation_and_restores_on_scan_change(products,
 
     window._run_command(":displaymask")
     state.file_manager.load_file(state.case.files.index(moment))
-    assert window.interactions.get("mask") is None
-    assert not np.ma.getmaskarray(artist.get_array()).any()
+    # For frxx cases, :displaymask stays enabled across sweep/file changes
+    assert window.interactions.get("mask") is not None
+    assert not np.ma.getmaskarray(panel.plot.get_array()).any()
     assert panel.plot.get_array().shape == (4, 5)
+    assert "Unsaved mask" not in window.shell.output.toPlainText()
+
+    # Switching back to overscan automatically reapplies its built-in mask
+    state.file_manager.load_file(state.case.files.index(overscan))
+    np.testing.assert_array_equal(np.ma.getmaskarray(panel.plot.get_array()), flags[:3] != 0)
+
+    # Unsaved mask edits emit a yellow warning when changing data
+    window.interactions.masks.set_flag(masks.OUTSIDE_BND, np.ones((4, 5), dtype=bool))
+    state.file_manager.load_file(state.case.files.index(moment))
+    assert "Unsaved mask changes were lost on data change" in window.shell.output.toPlainText()
 
 
 def test_mask_undo_keeps_viewer_flags_and_write_combines_sweeps(products, windows):
@@ -512,4 +540,74 @@ def test_qciq_sweep_editor_emits_and_reloads_tab_indented_json(tmp_path, app):
     reloaded.load_plan(editor.qc_json)
     assert reloaded.markers == editor.markers
     assert reloaded.build_plan_json() == editor.qc_json
+
+
+def test_spectra_range_window_vertical_drag_and_grid_snap():
+    from types import SimpleNamespace
+    from matplotlib.backend_bases import MouseButton
+    from frxxv.plotting.spectra import RangeWindow
+
+    class _FakeShared:
+        def get_siblings(self, ax):
+            return [ax]
+
+    class _FakeAx:
+        def __init__(self):
+            self.bbox = SimpleNamespace(height=100.0)
+            self.ylim = None
+
+        def get_shared_x_axes(self):
+            return _FakeShared()
+
+        def set_ylim(self, limits):
+            self.ylim = limits
+
+    ax = _FakeAx()
+    canvas = SimpleNamespace(draw_idle=lambda: None)
+    panel = SimpleNamespace(ax=ax, fig=SimpleNamespace(canvas=canvas), cb=None)
+    rw = RangeWindow(SimpleNamespace(panels=[panel]))
+    # 10 uniform gates centered at 0.5..9.5 -> edges 0.0..10.0
+    rw.prepare(np.arange(10, dtype=np.float64) + 0.5)
+    assert rw.limits == (0.0, 10.0)
+
+    # Zoom in 4 ticks -> 6 gates wide: edges [2.0, 8.0] (first=2, stop=8)
+    rw.scroll(SimpleNamespace(inaxes=ax, step=4))
+    assert (rw.first, rw.stop) == (2, 8)
+    assert rw.limits == (2.0, 8.0)
+
+    # Drag vertically by a partial pixel: mouse down by 10 px -> +0.6 gates -> (2.6, 8.6)
+    rw._start_pan(SimpleNamespace(button=MouseButton.LEFT, dblclick=False, inaxes=ax, y=50.0))
+    rw._pan(SimpleNamespace(buttons={MouseButton.LEFT}, y=40.0))
+    rw._end_pan(SimpleNamespace(button=MouseButton.LEFT))
+    assert np.allclose(rw.limits, (2.6, 8.6))
+    assert np.allclose(ax.ylim, (2.6, 8.6))
+
+    # Up arrow from partial pixel 2.6 snaps up to 3.0..9.0
+    rw.shift(1)
+    assert (rw.first, rw.stop) == (3, 9)
+    assert rw.limits == (3.0, 9.0)
+
+    # Drag again to partial pixel (2.6, 8.6), then Down arrow snaps down to 2.0..8.0
+    rw._start_pan(SimpleNamespace(button=MouseButton.LEFT, dblclick=False, inaxes=ax, y=50.0))
+    rw._pan(SimpleNamespace(buttons={MouseButton.LEFT}, y=50.0 + (0.4 / 6.0) * 100.0))
+    rw._end_pan(SimpleNamespace(button=MouseButton.LEFT))
+    assert np.allclose(rw.limits, (2.6, 8.6))
+    rw.shift(-1)
+    assert (rw.first, rw.stop) == (2, 8)
+    assert rw.limits == (2.0, 8.0)
+
+    # Regular Down arrow from aligned grid steps by 1 gate -> (1, 7)
+    rw.shift(-1)
+    assert (rw.first, rw.stop) == (1, 7)
+
+    # Drag to partial pixel (2.7, 8.7), then scroll in 1 tick:
+    # snaps to nearest (3, 9) BEFORE scrolling in 1 tick -> (3, 8)
+    rw._start_pan(SimpleNamespace(button=MouseButton.LEFT, dblclick=False, inaxes=ax, y=50.0))
+    rw._pan(SimpleNamespace(buttons={MouseButton.LEFT}, y=50.0 - (1.7 / 6.0) * 100.0))
+    rw._end_pan(SimpleNamespace(button=MouseButton.LEFT))
+    assert np.allclose(rw.limits, (2.7, 8.7))
+    rw.scroll(SimpleNamespace(inaxes=ax, step=1))
+    assert (rw.first, rw.stop) == (3, 8)
+    assert rw.limits == (3.0, 8.0)
+
 

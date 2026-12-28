@@ -277,6 +277,9 @@ class PanelFrame(QFrame):
             ps.ax,
             self.canvas,
         )
+        interactions = getattr(self.window(), "interactions", None)
+        if interactions is not None:
+            interactions.masks.apply_panel(self.index)
 
     # ── Resize → relim (no replot) ──────────────────────────────────
 

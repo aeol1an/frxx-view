@@ -138,7 +138,7 @@ class PanelGrid(QWidget):
             panel = self.panels[i]
             self._grid.addWidget(panel, r, c, rs, cs)
             panel.show()
-            if not was_visible[i] and panel.canvas is None:
+            if not was_visible[i]:
                 panel.replot()
 
         if self.state.selected is not None and self.state.selected >= len(positions):

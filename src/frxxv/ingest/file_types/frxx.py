@@ -68,6 +68,7 @@ class FrxxFile(FileIngestible):
             return self.ds[name].isel(time=self.ray_slice).values
         if name == "SNRH" and name not in self.ds:
             return self.get_field("PSDH") - self.data.N0H
+        self.data.loadRay(self.ray_index)
         return np.asarray(self.data.getDataField(name)[self.ray_index])
 
     def get_product(self, name):
@@ -88,6 +89,7 @@ class FrxxFile(FileIngestible):
         if "mask" not in self.ds:
             return None
         if self.kind == "spectra":
+            self.data.loadRay(self.ray_index)
             return np.asarray(self.data.mask[self.ray_index])
         return self.ds["mask"].isel(time=self.ray_slice).values
 

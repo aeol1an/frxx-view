@@ -2,7 +2,7 @@
 
 from frxxv.shell import basic_edits, boundary, doppler, frxx_links, mask, prod_nav
 from frxxv.shell.moments import dealias, nav, savefig, vals, write
-from frxxv.shell.shell import with_arguments, with_name
+from frxxv.shell.shell import replot_panels, with_arguments, with_name
 
 
 COMMANDS = {
@@ -17,6 +17,7 @@ COMMANDS = {
     **dict.fromkeys(doppler.COMMANDS, with_name(doppler.execute)),
     "bnd": with_arguments(boundary.execute),
     "displaymask": with_arguments(mask.display_mask),
+    "replot": replot_panels,
     "vals": with_arguments(vals.execute),
     "coords": with_arguments(vals.execute_coords),
     "raytime": with_arguments(vals.execute_raytime),
