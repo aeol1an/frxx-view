@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from frxx.viz.plotSpectra import plotRangeDoppler
+from frxx.viz.plotSpectra import plotRangeDoppler, updateRangeDopplerAxesText
 
 
 class RangeWindow:
@@ -145,5 +145,6 @@ def spectra_factory(panel_state, state, width_inches, height_inches, dpi, window
     panel_state.fig, panel_state.ax, panel_state.plot, panel_state.cb = fig, ax, plot, cb
     panel_state.grid, panel_state.displayed_data = None, resolved.data
     panel_state.xlim, panel_state.ylim = ax.get_xlim(), ax.get_ylim()
+    panel_state.updater = updateRangeDopplerAxesText
     panel_state.connect_navigation = state.range_window.connect
     panel_state.double_click_handler = _make_spectra_double_click_handler(panel_state, state)
