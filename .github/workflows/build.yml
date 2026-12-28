@@ -1,4 +1,4 @@
-name: Build wheels
+name: Build distribution
 
 on:
   workflow_dispatch:
@@ -6,11 +6,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  # Build CPython 3.10-3.13 stable wheels only (skip PyPy and free-threaded builds).
-  CIBW_BUILD: cp310-* cp311-* cp312-* cp313-*
-  CIBW_SKIP: "*-musllinux*"
 
 jobs:
   check-frxx-pypi:
@@ -41,8 +36,6 @@ jobs:
           def find_matching_release():
               # Query the PEP 691 Simple JSON API (the exact endpoint pip uses) and wait
               # until a non-yanked sdist (.tar.gz) for a matching version is published.
-              # This avoids a race where /pypi/<pkg>/json updates before /simple/<pkg>/
-              # or before all 21 release files finish uploading.
               request = urllib.request.Request(
                   "https://pypi.org/simple/frxx/",
                   headers={"Accept": "application/vnd.pypi.simple.v1+json"},
@@ -94,7 +87,7 @@ jobs:
           PY
 
   mpl-smoke:
-    name: Matplotlib smoke (quadmesh & NavigationToolbar)
+    name: Matplotlib smoke (NavigationToolbar)
     needs: check-frxx-pypi
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -103,16 +96,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Smoke test quadmesh & NavigationToolbar across Matplotlib >= 3.10.9
+      - name: Smoke test NavigationToolbar across Matplotlib >= 3.10.9
         run: |
           python3 -m venv "$RUNNER_TEMP/mpl-smoke"
           VENV_PY="$RUNNER_TEMP/mpl-smoke/bin/python"
           VENV_PIP="$RUNNER_TEMP/mpl-smoke/bin/pip"
 
-          # Build and install frxx-view without pulling PySide6/frxx so we isolate the
-          # C++ quadmesh hook and Matplotlib's NavigationToolbar2 cursor internals.
-          "$VENV_PIP" install --quiet --no-deps .
-          "$VENV_PIP" install --quiet packaging numpy
+          "$VENV_PIP" install --quiet packaging
 
           VERSIONS=$("$VENV_PY" - <<'PY'
           import json, urllib.request
@@ -139,7 +129,7 @@ jobs:
           PY
           )
 
-          echo "Testing quadmesh & NavigationToolbar against Matplotlib versions:"
+          echo "Testing NavigationToolbar against Matplotlib versions:"
           echo "$VERSIONS"
 
           for VER in $VERSIONS; do
@@ -152,44 +142,9 @@ jobs:
           import matplotlib.pyplot as plt
           from matplotlib.backend_bases import MouseEvent, NavigationToolbar2
           from matplotlib.backend_tools import Cursors
-          import numpy as np
-          from frxxv import quadmesh
 
-          # 1. Quadmesh C++ rasterizer smoke test (synthetic polar radar sweep with NaNs).
-          rng = np.random.default_rng(42)
-          az = np.linspace(0.0, 2.0 * np.pi, 181)
-          r = np.linspace(0.0, 100.0, 201)
-          R, A = np.meshgrid(r, az)
-          X = R * np.sin(A)
-          Y = R * np.cos(A)
-          Z = rng.uniform(-10.0, 65.0, size=(len(az) - 1, len(r) - 1))
-          Z[10:20, 30:50] = np.nan
-
-          def render():
-              fig, ax = plt.subplots(figsize=(3, 3), dpi=100)
-              ax.pcolormesh(X, Y, Z, shading="flat", cmap="viridis")
-              fig.canvas.draw()
-              buf = np.asarray(fig.canvas.buffer_rgba()).copy()
-              plt.close(fig)
-              return buf
-
-          quadmesh.install()
-          assert quadmesh.is_installed(), "quadmesh.install() did not activate hook"
-          try:
-              fast = render()
-          finally:
-              quadmesh.uninstall()
-
-          assert not quadmesh.is_installed(), "quadmesh.uninstall() did not deactivate hook"
-          assert fast.ndim == 3 and fast.shape[2] == 4, f"Unexpected RGBA buffer shape: {fast.shape}"
-          # Verify non-background pixels were actually rendered.
-          assert not np.array_equal(fast, np.full_like(fast, 255)), "Rendered buffer is blank"
-          # Verify hot-swapping back to vanilla Agg still renders cleanly.
-          after = render()
-          assert after.shape == fast.shape, f"Shape mismatch after uninstall: {after.shape} != {fast.shape}"
-
-          # 2. NavigationToolbar2._update_cursor hook smoke test (used by NoPanCursorToolbar
-          #    in frxxv/widgets/panel_frame.py).
+          # NavigationToolbar2._update_cursor hook smoke test (used by NoPanCursorToolbar
+          # in frxxv/widgets/panel_frame.py).
           assert hasattr(Cursors, "POINTER"), "Cursors.POINTER missing"
           assert hasattr(NavigationToolbar2, "_update_cursor"), "NavigationToolbar2._update_cursor missing"
           sig = inspect.signature(NavigationToolbar2._update_cursor)
@@ -219,114 +174,36 @@ jobs:
           assert Cursors.POINTER in cursors_set, "canvas.set_cursor(Cursors.POINTER) was not called"
           assert tb._last_cursor == Cursors.POINTER, "_last_cursor was not updated to Cursors.POINTER"
 
-          print(f"Matplotlib {matplotlib.__version__}: quadmesh OK, NavigationToolbar OK")
+          print(f"Matplotlib {matplotlib.__version__}: NavigationToolbar OK")
           PY
           done
 
-  linux:
-    name: Linux (manylinux-x86_64)
+  build:
+    name: Build & import smoke
     needs: mpl-smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v3.4
-        env:
-          CIBW_ARCHS_LINUX: x86_64
-          CIBW_TEST_COMMAND: frxxv --help
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frxx-view-manylinux-x86_64
-          path: wheelhouse/*.whl
-          retention-days: 3
-          if-no-files-found: error
-
-      - name: Build source distribution
+      - name: Build universal wheel and sdist
         run: |
-          python3 -m venv "$RUNNER_TEMP/sdist-venv"
-          "$RUNNER_TEMP/sdist-venv/bin/pip" install --quiet build
-          "$RUNNER_TEMP/sdist-venv/bin/python" -m build --sdist --outdir dist-sdist
+          python3 -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/pip" install --quiet build
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --outdir dist
+
+      - name: Verify package installs and imports cleanly
+        run: |
+          python3 -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/pip" install --quiet dist/*.whl
+          "$RUNNER_TEMP/smoke-venv/bin/python" -c "import frxxv, frxxv.app, frxxv.qciq"
+          "$RUNNER_TEMP/smoke-venv/bin/frxxv" --help
 
       - uses: actions/upload-artifact@v7
         with:
-          name: frxx-view-sdist
-          path: dist-sdist/*.tar.gz
-          retention-days: 3
-          if-no-files-found: error
-
-  windows:
-    name: Windows (win-amd64)
-    needs: mpl-smoke
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # Activate MSVC so meson-python compiles with cl.exe instead of falling back
-      # to MinGW g++ on PATH (which links against unbundled libstdc++/libgcc DLLs).
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v3.4
-        env:
-          CIBW_ARCHS_WINDOWS: AMD64
-          CIBW_TEST_COMMAND: frxxv --help
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frxx-view-win-amd64
-          path: wheelhouse/*.whl
-          retention-days: 3
-          if-no-files-found: error
-
-  macos:
-    name: macOS (arm64 + x86_64)
-    needs: mpl-smoke
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Build Apple Silicon (arm64) wheels
-        uses: pypa/cibuildwheel@v3.4
-        with:
-          output-dir: wheelhouse-arm64
-        env:
-          CIBW_ARCHS_MACOS: arm64
-          CIBW_TEST_COMMAND: frxxv --help
-
-      - name: Build Intel (x86_64) wheels via cross-compilation
-        uses: pypa/cibuildwheel@v3.4
-        with:
-          output-dir: wheelhouse-x86_64
-        env:
-          CIBW_ARCHS_MACOS: x86_64
-          CIBW_TEST_COMMAND: frxxv --help
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frxx-view-macos-arm64
-          path: wheelhouse-arm64/*.whl
-          retention-days: 3
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frxx-view-macos-x86_64
-          path: wheelhouse-x86_64/*.whl
+          name: frxx-view-dist
+          path: dist/*
           retention-days: 3
           if-no-files-found: error

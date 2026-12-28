@@ -14,8 +14,8 @@ def main(argv=None):
     if handle_config_action(args):
         return
 
+    from frxx.viz import quadmesh
     from frxxv import config as app_config
-    from frxxv import quadmesh
 
     if args.config is not None:
         temporary_config = args.config.expanduser().resolve()

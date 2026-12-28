@@ -2,7 +2,3 @@
 
 import os
 os.environ['PYART_QUIET'] = 'true'
-
-from . import quadmesh
-
-__all__ = ["quadmesh"]

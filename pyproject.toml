@@ -1,6 +1,6 @@
 [build-system]
-requires = ["meson-python", "pybind11"]
-build-backend = "mesonpy"
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "frxx-view"
@@ -35,6 +35,12 @@ frxx-view = "frxxv.app:main"
 [project.urls]
 "Homepage" = "https://github.com/aeol1an/frxx-view"
 "Bug Tracker" = "https://github.com/aeol1an/frxx-view/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+frxxv = ["assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

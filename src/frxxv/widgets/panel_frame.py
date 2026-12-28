@@ -162,81 +162,6 @@ class PanelFrame(QFrame):
         ax.set_ylim([ydata - (ydata - ylim[0]) * scale, ydata + (ylim[1] - ydata) * scale])
         self.canvas.draw_idle()
 
-    def _handle_double_click(self, event):
-        """Emit the nearest radar gate when this panel is double-clicked."""
-        if not event.dblclick or getattr(self.appstate, "type", None) == "spectra":
-            return
-        if event.inaxes is not self.state.ax:
-            return
-        if event.xdata is None or event.ydata is None:
-            return
-
-        panel_state = self.state
-        if panel_state.grid is None or panel_state.displayed_data is None:
-            return
-        if self.appstate.scan_data is None:
-            return
-
-        xx, yy = panel_state.grid
-        distance_squared = (
-            (xx - event.xdata) ** 2
-            + (yy - event.ydata) ** 2
-        )
-        if not np.any(np.isfinite(distance_squared)):
-            return
-
-        flat_index = np.nanargmin(distance_squared)
-        i_theta, i_r = np.unravel_index(flat_index, xx.shape)
-        scan_data = self.appstate.scan_data
-        theta_neighbor_distances = []
-        if i_theta > 0:
-            theta_neighbor_distances.append(
-                np.hypot(
-                    xx[i_theta, i_r] - xx[i_theta - 1, i_r],
-                    yy[i_theta, i_r] - yy[i_theta - 1, i_r],
-                )
-            )
-        if i_theta + 1 < xx.shape[0]:
-            theta_neighbor_distances.append(
-                np.hypot(
-                    xx[i_theta, i_r] - xx[i_theta + 1, i_r],
-                    yy[i_theta, i_r] - yy[i_theta + 1, i_r],
-                )
-            )
-        theta_gatewidth = (
-            float(np.mean(theta_neighbor_distances))
-            if theta_neighbor_distances
-            else 0.0
-        )
-        modifiers = tuple(
-            sorted(
-                str(value).lower()
-                for value in (getattr(event, "modifiers", ()) or ())
-            )
-        )
-        try:
-            button = int(event.button)
-        except (TypeError, ValueError):
-            button = event.button
-
-        payload = {
-            "panel_number": self.index,
-            "event_x": float(event.xdata),
-            "event_y": float(event.ydata),
-            "i_theta": int(i_theta),
-            "i_r": int(i_r),
-            "theta_center": float(scan_data.az[i_theta]),
-            "r_center": float(scan_data.rkm[i_r]),
-            "x_center": float(xx[i_theta, i_r]),
-            "y_center": float(yy[i_theta, i_r]),
-            "value": panel_state.displayed_data[i_theta, i_r],
-            "theta_gatewidth": theta_gatewidth,
-            "button": button,
-            "key": event.key,
-            "modifiers": modifiers,
-        }
-        self.appstate.panel_double_clicked.emit(payload)
-
     # ── Canvas lifecycle ────────────────────────────────────────────
 
     def set_canvas(self, new_canvas: FigureCanvasQTAgg | None):
@@ -267,6 +192,9 @@ class PanelFrame(QFrame):
 
             self.canvas.removeEventFilter(self)
             self._inner_layout.removeWidget(self.canvas)
+            outgoing_fig = getattr(self.canvas, "figure", None)
+            if outgoing_fig is not None:
+                outgoing_fig.clear()
             self.canvas.hide()
             self.canvas.deleteLater()
 
@@ -320,9 +248,10 @@ class PanelFrame(QFrame):
         ps.w = self.canvas.width()
         ps.h = self.canvas.height()
 
-        self._mouse_callbacks.append(self.canvas.mpl_connect(
-            'button_press_event', ps.double_click_handler or self._handle_double_click
-        ))
+        if ps.double_click_handler is not None:
+            self._mouse_callbacks.append(self.canvas.mpl_connect(
+                'button_press_event', ps.double_click_handler
+            ))
 
         class NoPanCursorToolbar(NavigationToolbar2QT):
             def _update_cursor(self, event):

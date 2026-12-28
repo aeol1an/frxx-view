@@ -47,4 +47,4 @@ endif
 
 .PHONY: install
 install:
-	pip install --no-build-isolation -ve . -Ceditable-verbose=true
+	pip install --no-build-isolation -ve .

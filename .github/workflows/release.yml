@@ -44,17 +44,7 @@ jobs:
                   f"Tag version '{tag_version}' does not match pyproject.toml version '{pyproject_version}'."
               )
 
-          meson_text = pathlib.Path("meson.build").read_text(encoding="utf-8")
-          match = re.search(r"version\s*:\s*'([^']+)'", meson_text)
-          if not match:
-              sys.exit("Could not parse project version from meson.build.")
-          meson_version = match.group(1)
-          if meson_version != tag_version:
-              sys.exit(
-                  f"Tag version '{tag_version}' does not match meson.build version '{meson_version}'."
-              )
-
-          print(f"Verified tag {tag} matches pyproject.toml and meson.build ({tag_version}).")
+          print(f"Verified tag {tag} matches pyproject.toml ({tag_version}).")
           PY
 
   build:
@@ -87,8 +77,8 @@ jobs:
           wheels=(dist/*.whl)
           sdists=(dist/*.tar.gz)
 
-          if (( ${#wheels[@]} != 16 )); then
-            echo "Expected 16 wheels (4 Python versions x 4 platforms), found ${#wheels[@]}."
+          if (( ${#wheels[@]} != 1 )); then
+            echo "Expected 1 universal wheel, found ${#wheels[@]}."
             find dist -type f -print
             exit 1
           fi
@@ -154,8 +144,8 @@ jobs:
           shopt -s nullglob
           wheels=(dist/*.whl)
           sdists=(dist/*.tar.gz)
-          if (( ${#wheels[@]} != 16 || ${#sdists[@]} != 1 )); then
-            echo "Expected 16 wheels and 1 sdist, found ${#wheels[@]} wheels and ${#sdists[@]} sdists."
+          if (( ${#wheels[@]} != 1 || ${#sdists[@]} != 1 )); then
+            echo "Expected 1 wheel and 1 sdist, found ${#wheels[@]} wheels and ${#sdists[@]} sdists."
             find dist -type f -print
             exit 1
           fi

@@ -21,7 +21,7 @@ from frxx.io import DelayedCompute, frxxDataFromFile
 def app(tmp_path_factory):
     config_dir = tmp_path_factory.mktemp("config")
     with patch.object(platformdirs, "user_config_dir", return_value=str(config_dir)):
-        from frxxv import quadmesh
+        from frxx.viz import quadmesh
         from frxxv.config import USER_CONFIG
 
     assert USER_CONFIG.config_path.parent == config_dir
@@ -150,8 +150,24 @@ def test_spectra_controls_and_paired_navigation(products, windows, monkeypatch):
     ]
     panel = spectra_state.panels[0]
     assert spectra_state.scan_data.ray == 0
-    assert panel.grid[0].shape == (5, 4)
+    assert panel.grid is None
     np.testing.assert_array_equal(panel.displayed_data, 1)
+
+    spectra_clicks = []
+    spectra_state.panel_double_clicked.connect(spectra_clicks.append)
+    panel.double_click_handler(SimpleNamespace(
+        dblclick=True,
+        inaxes=panel.ax,
+        xdata=float(spectra_state.scan_data.doppler[1]),
+        ydata=float(spectra_state.scan_data.rkm[2]),
+        button=1,
+        key=None,
+        modifiers=(),
+    ))
+    assert len(spectra_clicks) == 1
+    assert spectra_clicks[0]["i_r"] == 2
+    assert spectra_clicks[0]["i_v"] == 1
+    assert spectra_clicks[0]["gatewidth"] > 0
 
     doppler_limits = panel.ax.get_xlim()
     viewport = spectra_state.range_window
@@ -232,107 +248,32 @@ def test_config_exports_spectra_defaults(app, capsys):
     assert set(config["spectra_products"]["PSDH"]) == set(config["products"]["DBZ"])
 
 
-def test_radial_mesh_reuses_colors_and_restores_detail_when_zoomed(app):
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    from frxxv.quadmesh.radial import RadialMeshDraw
-
-    fig = Figure(figsize=(2, 2), dpi=100)
-    canvas = FigureCanvasAgg(fig)
-    ax = fig.add_axes((0, 0, 1, 1))
-    values = np.ones((2, 4096), dtype=np.float32)
-    mesh = ax.pcolormesh(np.arange(4097), np.arange(3), values, vmin=0, vmax=2)
-    ax.set_ylim(-2048, 2048)
-    drawer = RadialMeshDraw(mesh, np.arange(values.shape[1]))
-    mesh.draw = drawer
-
-    canvas.draw()
-    overview = drawer.display_mesh
-    assert overview.get_coordinates().shape[1] < mesh.get_coordinates().shape[1]
-
-    ax.set_xlim(1, 4097)
-    canvas.draw()
-    assert drawer.display_mesh is overview
-
-    mesh.set_clim(0, 4)
-    canvas.draw()
-    assert drawer.display_mesh is not overview
-
-    ax.set_xlim(0, 100)
-    canvas.draw()
-    assert drawer._gate_stride() == 1
-    np.testing.assert_array_equal(drawer.display_mesh.get_coordinates(),
-                                  mesh.get_coordinates()[:, :129])
-
-    mesh.set_array(np.ma.masked_where(values == 1, values))
-    canvas.draw()
-    assert np.all(drawer.display_mesh.get_facecolors()[:, 3] == 0)
-    assert mesh.get_array().shape == values.shape
-
-    ax.set_xlim(5000, 5100)
-    canvas.draw()
-    assert drawer.display_mesh is None
-
-
-def test_ppi_geometry_reuse_and_shape_validation(products, windows):
-    import pytest
-
-    from frxx.viz.plotMoments import plotPPI
+def test_ppi_polar_artist_and_double_click_payload(products, windows):
+    from frxx.viz.polar import PolarSweepArtist
 
     moment, _ = products
-    alias = moment.with_name("cfrad.frxxM.alias.nc")
-    alias.symlink_to(moment.name)
     state = windows(moment.parent, backend="frxx")
     panel = state.panels[0]
-    original_plot = panel.plot
-    original_grid = panel.grid
-    original_bounds = original_plot.draw.bounds
+    assert isinstance(panel.plot, PolarSweepArtist)
+    assert panel.grid is None
 
-    state.file_manager.load_file(state.case.files.index(alias))
-
-    assert panel.grid[0] is original_grid[0]
-    assert panel.grid[1] is original_grid[1]
-    assert panel.plot.get_coordinates() is original_plot.get_coordinates()
-    assert state.radial_geometry.geometry[2] is panel.plot.get_coordinates()
-    assert panel.plot.draw.bounds is original_bounds
-    assert panel.plot.draw is not original_plot.draw
-
-    data = state.scan_data
-    xx, yy = panel.grid
-    corners = panel.plot.get_coordinates()
-    with pytest.raises(ValueError, match="xx and yy must both match"):
-        plotPPI(panel.displayed_data, "DBZ", "dBZ", data.rkm, data.az, data.fixedAngle,
-                backend=False, geometry=(xx, yy[:, :-1], corners))
-    with pytest.raises(ValueError, match="corners do not match"):
-        plotPPI(panel.displayed_data, "DBZ", "dBZ", data.rkm, data.az, data.fixedAngle,
-                backend=False, geometry=(xx, yy, corners[:, :-1]))
-
-
-def test_quadmesh_scanlines_match_pixel_centers(app):
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    fig = Figure(figsize=(1, 1), dpi=100)
-    canvas = FigureCanvasAgg(fig)
-    ax = fig.add_axes((0, 0, 1, 1))
-    corners = np.array([[-15, 4], [88, 82], [90, 85], [-13, 7]], dtype=float)
-    grid = corners[[0, 3, 1, 2]].reshape(2, 2, 2)
-    ax.pcolormesh(grid[..., 0], grid[..., 1], np.array([[[1.0, 0.0, 0.0, 1.0]]]),
-                  antialiased=False)
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.set_axis_off()
-    canvas.draw()
-
-    y, x = np.mgrid[99.5:0:-1, 0.5:100:1]
-    cross = []
-    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
-        cross.append((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]))
-    expected = np.all(np.asarray(cross) >= -1e-12, axis=0)
-    rgba = np.asarray(canvas.buffer_rgba())
-    actual = (rgba[..., 0] == 255) & (rgba[..., 1] == 0) & (rgba[..., 2] == 0)
-    np.testing.assert_array_equal(actual, expected)
+    clicks = []
+    state.panel_double_clicked.connect(clicks.append)
+    x_c, y_c = panel.plot.gate_center_xy(1, 2)
+    panel.double_click_handler(SimpleNamespace(
+        dblclick=True,
+        inaxes=panel.ax,
+        xdata=x_c,
+        ydata=y_c,
+        button=1,
+        key=None,
+        modifiers=(),
+    ))
+    assert len(clicks) == 1
+    assert clicks[0]["i_theta"] == 1
+    assert clicks[0]["i_r"] == 2
+    assert clicks[0]["gatewidth"] > 0
+    assert "theta_gatewidth" not in clicks[0]
 
 
 @pytest.mark.parametrize("backend", ["auto", "cfradial"])

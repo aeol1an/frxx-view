@@ -106,7 +106,7 @@ def _handle_double_click(
         return
 
     session.points.append(point)
-    session.gatewidths.append(float(payload["theta_gatewidth"]))
+    session.gatewidths.append(float(payload["gatewidth"]))
     _render(app_state, session)
 
 
@@ -127,7 +127,12 @@ def _close_boundary(
         shell_output.emit("Boundary has zero area and cannot be closed", 1)
         return
 
-    grid = session.manager.window.state.panels[panel_number].grid
+    panel = session.manager.window.state.panels[panel_number]
+    grid = panel.grid
+    if grid is None and hasattr(panel.plot, "gate_centers_grid"):
+        grid = panel.plot.gate_centers_grid()
+    elif grid is None and getattr(app_state, "type", None) == "spectra" and app_state.scan_data is not None:
+        grid = np.meshgrid(app_state.scan_data.doppler, app_state.scan_data.rkm)
     if grid is None:
         shell_output.emit("Panel has no gate-center grid", 1)
         return
