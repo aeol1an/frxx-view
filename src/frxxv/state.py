@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Callable
+
+import numpy as np
 from numpy.typing import NDArray
 
 from PySide6.QtCore import QObject, Signal
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 
     from frxxv.controllers.file_manager import FileManager
     from frxxv.ingest.case_ingest import CaseIngest
+    from frxxv.ingest.case_types.frxx_case import SpectraView
     from frxxv.windows.data_window import DataWindow
 
 @dataclass(frozen=True)
@@ -50,6 +53,8 @@ class PanelState:
     cb: Any   = None          # Colorbar (or None)
     grid: Optional[Tuple[NDArray, NDArray]] = None
     displayed_data: Optional[NDArray] = None
+    spectra_velocity: NDArray | None = None
+    first_velocity_bin: int = 0
     xlim: Optional[Tuple[float, float]] = None
     ylim: Optional[Tuple[float, float]] = None
     updater: Optional[Callable] = None
@@ -125,6 +130,7 @@ class AppState(WindowState):
         parent: QObject | None = None,
         *,
         case=None,
+        initial_reference: FileIngestible | None = None,
     ):
         super().__init__(starting_directory, parent=parent)
         self.backend = backend
@@ -134,7 +140,7 @@ class AppState(WindowState):
         # AppState. AppState owns their construction and lifetime.
         from frxxv.controllers.file_manager import FileManager
         from frxxv.ingest.registry import create_case
-        from frxxv.ingest.case_types.frxx_case import FrxxCase
+        from frxxv.ingest.case_types.frxx_case import FrxxCase, FrxxTrack
         from frxxv.plotting.ppi import ppi_factory
         from frxxv.shell.moments import COMMANDS
         from frxxv.windows.data_window import DataWindow
@@ -153,10 +159,12 @@ class AppState(WindowState):
             self.type = window_type = "spectra"
             self._layout = USER_CONFIG.user_config["SPECTA_DEFAULT_LAYOUT"]
             self.range_window = RangeWindow(self)
+            self.spectra_target: tuple[float, float] | None = None
+            self.show_spectra_dealias = False
             self.use_topo = False
             factory = spectra_factory
         self.file_manager: "FileManager" = FileManager(self, self)
-        self.file_manager.set_case(self.case, initial_index=initial_index)
+        self.file_manager.set_case(self.case, initial_index=initial_index, reference=initial_reference)
 
         self.main_window: "DataWindow" = DataWindow(
             "Frxx View — Spectra" if self.type == "spectra" else "Frxx View",
@@ -169,9 +177,59 @@ class AppState(WindowState):
             panel.state.product = self.main_window.product_manager.select_initial(i)
             panel.set_plot_factory(factory)
 
+        if self.type == "spectra":
+            self.scan_changed.connect(self._publish_spectra_view)
+            self.range_window.limits_changed.connect(self._publish_spectra_view)
         if self.scan_data is not None:
             self.scan_changed.emit()
+        if isinstance(case, FrxxTrack):
+            self.main_window.closed.connect(self.file_manager.close)
+            case.shared.window_manager.register_window(case.kind, self)
         self.main_window.show()
+
+    @property
+    def scan_mode(self) -> str:
+        """The active scan geometry shared by windows in a native case."""
+        return getattr(getattr(self.case, "shared", None), "scan_mode", self.type)
+
+    def remember_spectra_target(self, data):
+        self.spectra_target = float(data.az[data.ray]), float(data.el[data.ray])
+
+    def restore_spectra_ray(self, data):
+        """Select the closest ray while retaining the user's target through sweep changes."""
+        if self.spectra_target is None:
+            self.remember_spectra_target(data)
+            return
+
+        azimuth, elevation = self.spectra_target
+        if self.scan_mode == "rhi":
+            distances = np.abs(np.asarray(data.el, dtype=np.float64) - elevation)
+        else:
+            offsets = np.asarray(data.az, dtype=np.float64) - azimuth
+            with np.errstate(invalid="ignore"):
+                distances = np.abs((offsets + 180) % 360 - 180)
+        finite = np.isfinite(distances)
+        if finite.any():
+            data.ray = int(np.argmin(np.where(finite, distances, np.inf)))
+
+    @property
+    def spectra_view(self) -> SpectraView | None:
+        from frxxv.ingest.case_types.frxx_case import SpectraView
+
+        data = self.scan_data
+        if self.type != "spectra" or data is None or not len(self.range_window.ranges):
+            return None
+        ray = data.ray
+        return SpectraView(
+            self.case.shared.keys[self.case.current], data.sweep_number, ray,
+            float(data.az[ray]), float(data.el[ray]), self.range_window.limits,
+        )
+
+    def _publish_spectra_view(self):
+        from frxxv.ingest.case_types.frxx_case import FrxxWindowSignals
+
+        signals = self.case.shared.window_manager.signals(FrxxWindowSignals)
+        signals.spectra_view_changed.emit(self.spectra_view)
 
     @property
     def scan_data(self) -> Optional[FileIngestible]:

@@ -98,7 +98,7 @@ EditHistory = list[dict[str, Edits]]
 
 
 class EditManager:
-    """Manage per-file, per-sweep replacement arrays for one data window."""
+    """Manage per-sweep moment edits and per-ray spectra edits."""
 
     EDIT_DIRECTORY = ".frxxv_edits"
     EDIT_SUFFIX = ".frxx_edited"
@@ -149,7 +149,7 @@ class EditManager:
             self._edit_history_for(source, ingestible.nsweeps)
 
     def record_edit(self, product: str, replacement: Any):
-        """Append and persist a full replacement array for the current sweep."""
+        """Append and persist a replacement array for the current sweep or ray."""
         self._append(product, np.asanyarray(replacement).copy())
 
     def record_deletion(self, product: str):
@@ -158,7 +158,7 @@ class EditManager:
 
     def record_deletion_all_sweeps(self, product: str):
         """Append a deletion marker to every sweep atomically."""
-        context = self._require_context()
+        context = self._require_sweep_context()
         self.activate()
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
@@ -176,7 +176,7 @@ class EditManager:
         full_products: list[dict[str, Any]],
     ):
         """Append one complete definition to every sweep atomically."""
-        context = self._require_context()
+        context = self._require_sweep_context()
         self.activate()
         source, ingestible = context
         if len(full_products) != ingestible.nsweeps:
@@ -197,7 +197,7 @@ class EditManager:
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
         sweep_edits = edit_history[ingestible.sweep]
-        edits = sweep_edits.get(product)
+        edits = sweep_edits.get(self._product_key(ingestible, product))
         if edits is None or not edits.undo():
             return False
         self._persist(source, edit_history)
@@ -209,7 +209,7 @@ class EditManager:
         self.activate()
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        edits = edit_history[ingestible.sweep].get(product)
+        edits = edit_history[ingestible.sweep].get(self._product_key(ingestible, product))
         if edits is None or not edits.redo():
             return False
         self._persist(source, edit_history)
@@ -224,7 +224,7 @@ class EditManager:
         return self._move_all_sweeps(product, "redo")
 
     def remove_history(self, product: str) -> str | None:
-        """Remove one product's complete history from the current sweep."""
+        """Remove one product's history from the current sweep or ray."""
         if not self._active:
             return None
         context = self._current_context()
@@ -233,7 +233,7 @@ class EditManager:
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
         sweep_edits = edit_history[ingestible.sweep]
-        requested = product.casefold()
+        requested = self._product_key(ingestible, product).casefold()
         stored_name = next(
             (name for name in sweep_edits if name.casefold() == requested),
             None,
@@ -242,7 +242,7 @@ class EditManager:
             return None
         del sweep_edits[stored_name]
         self._persist(source, edit_history)
-        return stored_name
+        return stored_name.removesuffix(self._ray_suffix(ingestible))
 
     def clear_current_file_history(self):
         """Remove every persisted edit for the current source file."""
@@ -252,15 +252,8 @@ class EditManager:
         self._persist(source, empty_history)
 
     def history(self, product: str) -> tuple[EditEntry, ...]:
-        """Return a read-only snapshot of one current-sweep edit history."""
-        if not self._active:
-            return ()
-        context = self._current_context()
-        if context is None:
-            return ()
-        source, ingestible = context
-        edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        edits = edit_history[ingestible.sweep].get(product)
+        """Return the snapshots for this product on the current sweep or ray."""
+        edits = self._product_history(product)
         return () if edits is None else tuple(edits.snapshots)
 
     def latest(self, product: str) -> EditEntry:
@@ -273,7 +266,7 @@ class EditManager:
         return self._latest_entry(product)
 
     def product_names(self) -> tuple[str, ...]:
-        """Return product names with histories in the current sweep."""
+        """Return unsuffixed product names with histories on the current sweep or ray."""
         if not self._active:
             return ()
         context = self._current_context()
@@ -281,19 +274,13 @@ class EditManager:
             return ()
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        return tuple(edit_history[ingestible.sweep])
+        suffix = self._ray_suffix(ingestible)
+        return tuple(key.removesuffix(suffix) for key in edit_history[ingestible.sweep] if key.endswith(suffix))
 
     def product_definition(self, product: str) -> dict[str, Any] | None:
         """Return the latest full definition at or before the cursor."""
-        if not self._active:
-            return None
-        context = self._current_context()
-        if context is None:
-            return None
-        source, ingestible = context
-        edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        edits = edit_history[ingestible.sweep].get(product)
-        if edits is None or edits.index < 0:
+        edits = self._product_history(product)
+        if edits is None:
             return None
         definition = edits.definition()
         return None if definition is None else deepcopy(definition)
@@ -318,7 +305,8 @@ class EditManager:
         self.activate()
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        edits = edit_history[ingestible.sweep].setdefault(product, Edits())
+        key = self._product_key(ingestible, product)
+        edits = edit_history[ingestible.sweep].setdefault(key, Edits())
         edits.append(entry)
         self._persist(source, edit_history)
 
@@ -331,20 +319,32 @@ class EditManager:
         return definition
 
     def _latest_entry(self, product: str) -> tuple[bool, EditEntry]:
-        if not self._active:
-            return False, None
-        context = self._current_context()
-        if context is None:
-            return False, None
-        source, ingestible = context
-        edit_history = self._edit_history_for(source, ingestible.nsweeps)
-        edits = edit_history[ingestible.sweep].get(product)
+        edits = self._product_history(product)
         if edits is None or not edits.has_current:
             return False, None
         return True, edits.current
 
+    def _product_history(self, product: str) -> Edits | None:
+        if not self._active:
+            return None
+        context = self._current_context()
+        if context is None:
+            return None
+        source, ingestible = context
+        edit_history = self._edit_history_for(source, ingestible.nsweeps)
+        return edit_history[ingestible.sweep].get(self._product_key(ingestible, product))
+
+    @staticmethod
+    def _ray_suffix(ingestible) -> str:
+        if getattr(ingestible, "kind", None) == "spectra":
+            return f"_spectraRay[{ingestible.ray}]"
+        return ""
+
+    def _product_key(self, ingestible, product: str) -> str:
+        return product + self._ray_suffix(ingestible)
+
     def _move_all_sweeps(self, product: str, action: str) -> bool:
-        context = self._require_context()
+        context = self._require_sweep_context()
         self.activate()
         source, ingestible = context
         edit_history = self._edit_history_for(source, ingestible.nsweeps)
@@ -377,6 +377,12 @@ class EditManager:
         context = self._current_context()
         if context is None:
             raise RuntimeError("Cannot edit without a loaded file")
+        return context
+
+    def _require_sweep_context(self):
+        context = self._require_context()
+        if self._ray_suffix(context[1]):
+            raise ValueError("Multi-sweep edit operations require moment data")
         return context
 
     def _edit_history_for(self, source: Path, nsweeps: int) -> EditHistory:

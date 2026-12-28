@@ -213,6 +213,8 @@ class PanelFrame(QFrame):
             if self.canvas is not None:
                 self.set_canvas(None)
             ps.fig = ps.ax = ps.plot = ps.cb = ps.grid = ps.displayed_data = None
+            ps.spectra_velocity = None
+            ps.first_velocity_bin = 0
             return
         dpi = self.display_dpi
 

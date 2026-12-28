@@ -1,6 +1,7 @@
 """Application entry point."""
 import sys
 import setproctitle
+from functools import partial
 from importlib import resources
 from pathlib import Path
 from shutil import copyfile
@@ -86,24 +87,26 @@ def create_application(icon_path):
 
 
 def _run_app(args, starting_directory, backend, icon_path):
+    from frxxv.controllers.window_manager import WindowManager
     from frxxv.ingest.registry import create_case
     from frxxv.state import AppState
 
     app = create_application(icon_path)
+    windows = WindowManager(app)
     if backend == "frxx":
-        case = create_case(backend, starting_directory, momentdir=args.momentdir, spectradir=args.spectradir)
+        case = create_case(
+            backend, starting_directory, momentdir=args.momentdir, spectradir=args.spectradir,
+            window_manager=windows,
+        )
         kinds = [kind for kind in ("moments", "spectra") if case.files_for(kind) is not None]
         if not kinds:
             raise ValueError("No frxx moments or spectra files found")
-        windows = [
-            AppState(starting_directory, backend=backend, initial_index=args.filenum,
-                     parent=app, case=case.track(kind))
-            for kind in kinds
-        ]
-        if len(windows) == 2:
-            anchor = next((state for state in windows if state.scan_data is not None), None)
-            if anchor is not None:
-                anchor.file_manager.sync_position()
+        first = windows.open_window(kinds[0], initial_index=args.filenum)
+        if len(kinds) == 2:
+            second = windows.open_window(kinds[1], source=first)
+            if first.scan_data is None and second.scan_data is not None:
+                second.file_manager.sync_position()
     else:
-        AppState(starting_directory, backend=backend, initial_index=args.filenum, parent=app)
+        windows.register_type("moments", partial(AppState, starting_directory, backend=backend, parent=windows))
+        windows.open_window("moments", initial_index=args.filenum)
     sys.exit(app.exec())

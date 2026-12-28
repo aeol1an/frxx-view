@@ -25,7 +25,7 @@ class ParsedCommand:
 class ShellParser:
     """Parse regular commands and commands whose arguments may be attached."""
 
-    ATTACHED_ARGUMENT_COMMANDS = ("+", "-", "n")
+    ATTACHED_ARGUMENT_COMMANDS = ("+a", "-a", "na", "+", "-", "n")
 
     def parse(self, raw_command: str, available: Collection[str]) -> ParsedCommand:
         text = raw_command.strip()
@@ -40,7 +40,7 @@ class ShellParser:
                 if prefix not in available or not name.startswith(prefix):
                     continue
                 value = name[len(prefix):]
-                if not prefix.isalpha() or value.lstrip("+-").isdecimal():
+                if value.lstrip("+-").isdecimal():
                     return ParsedCommand(prefix, (value, *args), text)
         return ParsedCommand(name, tuple(args), text)
 

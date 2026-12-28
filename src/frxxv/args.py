@@ -70,8 +70,10 @@ def parse_args(argv=None):
         help="print the default config as JSON and exit",
     )
     args = parser.parse_args(argv)
-    if (args.momentdir is not None or args.spectradir is not None) and args.backend.casefold() != "frxx":
-        parser.error("--momentdir and --spectradir require --backend frxx")
+    if args.momentdir is not None or args.spectradir is not None:
+        if args.backend.strip().casefold() not in ("auto", "frxx"):
+            parser.error("--momentdir and --spectradir require the frxx backend")
+        args.backend = "frxx"
     return args
 
 

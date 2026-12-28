@@ -67,6 +67,14 @@ class PanelGrid(QWidget):
     def replot_panel(self, index: int):
         pf = self.panels[index]
         pf.replot()
+        self.sync_spectra_xlim()
+
+    def sync_spectra_xlim(self):
+        if getattr(self.state, "type", None) == "spectra":
+            from frxxv.plotting.spectra import sync_spectra_xlim
+
+            visible = len(LAYOUTS.get(self.state.layout, LAYOUTS["2x2"]))
+            sync_spectra_xlim(self.state, self.state.panels[:visible])
 
     def take_keyboard_focus(self):
         """Take focus after the current child mouse event finishes."""
@@ -155,6 +163,7 @@ class PanelGrid(QWidget):
                 int(MIN_PANEL_HEIGHT_INCHES * panel.dpi_y),
             )
             panel.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
+        self.sync_spectra_xlim()
 
     # ── Scan-changed update ─────────────────────────────────────────
 
@@ -165,3 +174,4 @@ class PanelGrid(QWidget):
         for i in range(visible):
             panel = self.panels[i]
             panel.replot()
+        self.sync_spectra_xlim()

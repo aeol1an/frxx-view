@@ -31,7 +31,10 @@ class MaskController(QObject):
                 self._mask = np.array(source, dtype=np.uint64, copy=True)
                 self._source_mask = self._mask.copy()
             elif data is not None:
-                shape = (len(scan.az), data.shape[1]) if state.type == "ppi" and scan is not None else data.shape
+                if state.type == "spectra" and scan is not None:
+                    shape = len(scan.rkm), len(scan.doppler)
+                else:
+                    shape = (len(scan.az), data.shape[1]) if state.type == "ppi" and scan is not None else data.shape
                 self._mask = np.zeros(shape, dtype=np.uint64)
                 self._source_mask = self._mask.copy()
             if self._mask is not None:
@@ -102,6 +105,10 @@ class MaskController(QObject):
         data = panel_state.displayed_data
         # PPI plots show at most one rotation, while the mask covers the full sweep.
         hidden = masks.hidden(combined_mask[:data.shape[0]], self.display_bits)
+        if panel_state.spectra_velocity is not None and hidden.shape[1] != data.shape[1]:
+            # Every unfolded velocity bin comes from the same column modulo the original FFT size.
+            bins = panel_state.first_velocity_bin + np.arange(data.shape[1])
+            hidden = hidden[:, bins % hidden.shape[1]]
         if hidden.shape != data.shape:
             return
         original_hidden = np.ma.getmaskarray(data)
@@ -123,6 +130,7 @@ class MaskController(QObject):
             return
         for panel_index in self._visible_panel_indices():
             self.apply_panel(panel_index, combined_mask)
+        self.window.panel_grid.sync_spectra_xlim()
 
     def enable_display(self, bits: int = masks.ALL_BITS):
         self.display_bits = bits
@@ -136,6 +144,7 @@ class MaskController(QObject):
                 continue
             panel_state.plot.set_array(panel_state.displayed_data)
             self._draw_panel(panel_index)
+        self.window.panel_grid.sync_spectra_xlim()
 
     @property
     def boundary_selection(self) -> NDArray[np.bool_] | None:

@@ -15,6 +15,11 @@ from frxxv.controllers.product_manager import ProductDefinition
 from ..file_ingestible import FileIngestible
 
 
+def scan_mode_from_chars(chars) -> str:
+    mode = "".join(np.asarray(chars).astype("U").ravel()).strip(" \x00").casefold()
+    return "rhi" if mode in {"rhi", "manual_rhi", "elevation_surveillance"} else "ppi"
+
+
 class FrxxFile(FileIngestible):
     overwritable = True
 
@@ -47,6 +52,10 @@ class FrxxFile(FileIngestible):
     @property
     def sweep_number(self):
         return int(self.ds["sweep_number"].isel(sweep=self.sweep).values)
+
+    @property
+    def scan_mode(self):
+        return scan_mode_from_chars(self.ds["sweep_mode"].isel(sweep=self.sweep).values)
 
     @property
     def ray_index(self):

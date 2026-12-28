@@ -43,6 +43,7 @@ from frxxv.controllers.key_router import (
 )
 
 class DataWindow(QMainWindow):
+    closed = Signal()
     shell_output = Signal(str, int)
 
     SHELL_ANIMATION_MS = 240
@@ -111,6 +112,11 @@ class DataWindow(QMainWindow):
 
         self.resize(512, 362)
         self._style_native_title_bar()
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        if event.isAccepted():
+            self.closed.emit()
 
     def _style_native_title_bar(self):
         """Request a dark native caption, using exact colors when supported."""

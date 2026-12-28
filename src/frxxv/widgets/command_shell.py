@@ -115,6 +115,7 @@ class CommandShell(QFrame):
         self.output.setReadOnly(True)
         self.output.setPlaceholderText("Command output")
         self.output.setFont(fixed_font)
+        self.output.setTabStopDistance(2 * self.output.fontMetrics().horizontalAdvance(" "))
         layout.addWidget(self.output, stretch=1)
 
         self.input = HistoryLineEdit()

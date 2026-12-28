@@ -108,8 +108,8 @@ COMMANDS = {
         "data_window_type": "spectra",
         "cmds": (
             (":resolvemoments", "find matching frxx moment files",
-             "Usage: :resolvemoments FIELD\n"
-             "Find the moment directories in this field's recipe and match files by name."),
+             "Usage: :resolvemoments FIELD|DIRECTORY\n"
+             "Open moments using a field's recipe or a directory relative to the working directory."),
             (":terrain", "toggle terrain-adjusted beam height (AGL vs ARL)",
              "Usage: :terrain\n"
              "Toggle terrain elevation lookups for the right-hand beam height axis."),
@@ -118,8 +118,36 @@ COMMANDS = {
     "Linked spectra": {
         "data_window_type": "moments",
         "cmds": ((":resolvespectra", "find matching frxx spectra files",
-                  "Usage: :resolvespectra FIELD\n"
-                  "Find the spectra directories in this field's recipe and match files by name."),),
+                  "Usage: :resolvespectra FIELD|DIRECTORY\n"
+                  "Open spectra using a field's recipe or a directory relative to the working directory."),),
+    },
+    "Saved spectra bounds": {
+        "data_window_type": "spectra",
+        "cmds": (
+            (":savebounds, :sb", "save the current spectra view by name",
+             "Usage: :sb NAME\nSave the current file, sweep, ray, and visible range gates."),
+            (":listsavedbounds, :lsb", "list saved spectra views",
+             "Usage: :lsb\nList each name, ray angle, and range bounds."),
+            (":plotsavedbounds, :psb", "restore a saved spectra view",
+             "Usage: :psb NAME\nLoad the saved sweep and ray and restore the visible range."),
+        ),
+    },
+    "Angle navigation": {
+        "data_window_type": "spectra",
+        "cmds": (
+            (":+a", "move forward by angles in the current sweep",
+             "Usage: :+a [COUNT]\n"
+             "Moves forward without wrapping. COUNT defaults to 1 and must be nonnegative. "
+             "The space before COUNT may be omitted."),
+            (":-a", "move backward by angles in the current sweep",
+             "Usage: :-a [COUNT]\n"
+             "Moves backward without wrapping. COUNT defaults to 1 and must be nonnegative. "
+             "The space before COUNT may be omitted."),
+            (":na", "show or select the angle number in the current sweep",
+             "Usage: :na [NUMBER]\n"
+             "Shows the current angle number or selects the zero-based ray index NUMBER. "
+             "The space before NUMBER may be omitted."),
+        ),
     },
     "Navigation": {
         "data_window_type": ("moments", "spectra"),
@@ -513,6 +541,19 @@ COMMANDS = {
                 'OUTSIDE_BND to show only those exclusions. This changes only '
                 'the display.',
             ),
+        ),
+    },
+    "Spectral Dealiasing": {
+        "data_window_type": "spectra",
+        "cmds": (
+            (":u, :unfold", "set the fold count inside the current boundary",
+             "Usage: :u FOLD or :unfold FOLD\n"
+             "Sets FRXXSDA on the current ray inside the :bnd selection. Positive folds "
+             "shift toward higher velocities, negative folds shift toward lower velocities, "
+             "and zero clears the correction."),
+            (":sda, :showdealias", "toggle spectral dealias contours",
+             "Usage: :sda or :showdealias\n"
+             "Shows or hides FRXXSDA contours for the current ray on all spectra panels."),
         ),
     },
     "Moment Value Editing": {

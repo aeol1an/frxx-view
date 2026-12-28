@@ -3,12 +3,17 @@
 import math
 import numpy as np
 from matplotlib.backend_bases import MouseButton
+from PySide6.QtCore import QObject, Signal
 
-from frxx.viz.plotSpectra import plotRangeDoppler, updateRangeDopplerAxesText
+from frxx.viz.plotSpectra import plotRangeDoppler, setRangeDopplerXlim, updateRangeDopplerAxesText
+from frxxv.plotting.spectral_dealias import occupied_bins, read_folds, unfold_spectra
 
 
-class RangeWindow:
+class RangeWindow(QObject):
+    limits_changed = Signal()
+
     def __init__(self, state):
+        super().__init__()
         self.state = state
         self.ranges = np.array([])
         self.edges = np.array([])
@@ -30,6 +35,21 @@ class RangeWindow:
     @property
     def limits(self):
         return self.low, self.high
+
+    def gate_bounds(self):
+        """Return the inclusive gate indices nearest the visible range edges."""
+        first = int(np.argmin(np.abs(self.edges[:-1] - self.low)))
+        last = int(np.argmin(np.abs(self.edges[1:] - self.high)))
+        return first, max(first, last)
+
+    def set_gate_bounds(self, first, last):
+        if not 0 <= first <= last < len(self.ranges):
+            raise ValueError("Saved range gates are outside the current ray")
+        previous_limits = self.limits
+        self.first, self.stop = first, last + 1
+        self._drag = None
+        self._sync_limits_from_grid()
+        self._redraw(previous_limits)
 
     def _is_plot_axes(self, axes) -> bool:
         if axes is None:
@@ -66,15 +86,19 @@ class RangeWindow:
         self.first, self.stop = first, first + width
         self._sync_limits_from_grid()
 
-    def _redraw(self):
+    def _redraw(self, previous_limits):
+        if self.limits == previous_limits:
+            return
         for panel in self.state.panels:
             if panel.ax is not None and panel.fig is not None:
                 panel.ax.set_ylim(self.limits)
                 panel.fig.canvas.draw_idle()
+        self.limits_changed.emit()
 
     def shift(self, direction):
         if not len(self.ranges):
             return
+        previous_limits = self.limits
         n = len(self.ranges)
         width = self.stop - self.first
         if not self._is_grid_aligned():
@@ -85,11 +109,12 @@ class RangeWindow:
         self.first = max(0, min(first, n - width))
         self.stop = self.first + width
         self._sync_limits_from_grid()
-        self._redraw()
+        self._redraw(previous_limits)
 
     def scroll(self, event):
         if not self._is_plot_axes(event.inaxes) or not event.step or not len(self.ranges) or self._drag is not None:
             return
+        previous_limits = self.limits
         self._snap_to_nearest()
         n = len(self.ranges)
         for _ in range(min(n, max(1, int(abs(event.step))))):
@@ -106,7 +131,7 @@ class RangeWindow:
                 else:
                     self.first -= 1
         self._sync_limits_from_grid()
-        self._redraw()
+        self._redraw(previous_limits)
 
     def _start_pan(self, event):
         if event.button != MouseButton.LEFT:
@@ -130,15 +155,15 @@ class RangeWindow:
         first_edge, last_edge = float(self.edges[0]), float(self.edges[-1])
         new_low = max(first_edge, min(low + delta, last_edge - span))
         new_high = new_low + span
-        if (new_low, new_high) != (self.low, self.high):
-            self.low, self.high = new_low, new_high
-            self._redraw()
+        previous_limits = self.limits
+        self.low, self.high = new_low, new_high
+        self._redraw(previous_limits)
 
     def _end_pan(self, event):
         if event.button == MouseButton.LEFT:
             self._drag = None
 
-    def connect(self, canvas):
+    def connect_canvas(self, canvas):
         callbacks = (
             ("scroll_event", self.scroll),
             ("button_press_event", self._start_pan),
@@ -159,7 +184,7 @@ def _make_spectra_double_click_handler(panel_state, app_state):
             return
 
         rkm = np.asarray(file.rkm, dtype=np.float64)
-        doppler = np.asarray(file.doppler, dtype=np.float64)
+        doppler = panel_state.spectra_velocity
         if rkm.size == 0 or doppler.size == 0:
             return
 
@@ -220,18 +245,65 @@ def spectra_factory(panel_state, state, width_inches, height_inches, dpi, window
                 else window.product_manager.no_product())
     if resolved is None:
         return
-    state.range_window.prepare(file.rkm)
+    ranges, velocity = file.rkm, file.doppler
+    nyquist = abs(float(file.va[file.ray]))
+    state.range_window.prepare(ranges)
+    plotted, centers, first = resolved.data, velocity, 0
+    grid = None
+    if not state.show_spectra_dealias:
+        try:
+            folds = read_folds(window, (len(ranges), len(velocity)))
+        except ValueError as error:
+            window.shell_output.emit(str(error), 1)
+        else:
+            plotted, centers, first = unfold_spectra(plotted, velocity, nyquist, folds)
+            if np.any(folds) and nyquist > 0:
+                # Keep selection coordinates in source-bin order for :bnd and :u.
+                grid = velocity + 2 * nyquist * folds, np.broadcast_to(ranges[:, None], folds.shape)
     fig, ax, plot, cb = plotRangeDoppler(
-        resolved.data, resolved.title, resolved.units, file.rkm, file.doppler,
+        plotted, resolved.title, resolved.units, ranges, centers,
         file.az[file.ray], file.el[file.ray], file.altitude, file.latitude, file.longitude,
         width=max(2, width_inches), aspectRatioWH=width_inches / height_inches,
         cmap=resolved.cmap, clims=(resolved.vmin, resolved.vmax, resolved.nticks),
         dpi=dpi, backend=False, useTopo=getattr(state, "use_topo", False),
-        ylim=state.range_window.limits,
+        ylim=state.range_window.limits, xlim=(-nyquist, nyquist) if nyquist > 0 else None,
     )
     panel_state.fig, panel_state.ax, panel_state.plot, panel_state.cb = fig, ax, plot, cb
-    panel_state.grid, panel_state.displayed_data = None, resolved.data
+    panel_state.grid, panel_state.displayed_data = grid, plotted
+    panel_state.spectra_velocity, panel_state.first_velocity_bin = centers, first
     panel_state.xlim, panel_state.ylim = ax.get_xlim(), ax.get_ylim()
     panel_state.updater = updateRangeDopplerAxesText
-    panel_state.connect_navigation = state.range_window.connect
+    panel_state.connect_navigation = state.range_window.connect_canvas
     panel_state.double_click_handler = _make_spectra_double_click_handler(panel_state, state)
+
+
+def sync_spectra_xlim(state, panels):
+    """Share a velocity range spanning the Nyquist interval and visible data."""
+    file = state.scan_data
+    if file is None:
+        return
+    nyquist = abs(float(file.va[file.ray]))
+    if not nyquist:
+        return
+    n_bins = len(file.doppler)
+    half_bin = nyquist / n_bins
+    left, right = -nyquist, nyquist
+    for panel in panels:
+        centers = panel.spectra_velocity
+        if centers is None or panel.plot is None or len(centers) == n_bins:
+            continue
+        occupied = np.flatnonzero(occupied_bins(panel.plot.get_array()).any(axis=0))
+        if not occupied.size:
+            continue
+        first = panel.first_velocity_bin
+        if first + occupied[0] < 0:
+            left = min(left, float(centers[occupied[0]]) - half_bin)
+        if first + occupied[-1] >= n_bins:
+            right = max(right, float(centers[occupied[-1]]) + half_bin)
+
+    for panel in panels:
+        if panel.ax is not None:
+            before = panel.ax.get_xlim()
+            setRangeDopplerXlim(panel.ax, (left, right))
+            if panel.ax.get_xlim() != before:
+                panel.fig.canvas.draw_idle()

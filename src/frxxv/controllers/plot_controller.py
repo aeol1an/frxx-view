@@ -10,6 +10,7 @@ from matplotlib.colors import to_rgba
 
 
 _ZORDER_BASES = {
+    "contour": 10.0,
     "plot": 20.0,
     "vertical_lines": 20.0,
     "scatter": 30.0,
@@ -31,6 +32,7 @@ class OverlaySpec:
     kind: str
     x: Any
     y: Any
+    values: Any = None
     style: dict[str, Any] = field(default_factory=dict)
     visible: bool = True
     automatic_zorder: bool = True
@@ -76,6 +78,10 @@ class PlotController:
         """Draw full-height vertical lines at data x coordinates."""
         return self.add("vertical_lines", x, None, **style)
 
+    def contour(self, x, y, values, **style) -> str:
+        """Draw contour lines over the same grid on each panel."""
+        return self.add("contour", x, y, values=values, **style)
+
     def add(
         self,
         kind: str,
@@ -83,6 +89,7 @@ class PlotController:
         y,
         *,
         identifier: str | None = None,
+        values=None,
         **style,
     ) -> str:
         """Store and render an overlay description."""
@@ -102,6 +109,7 @@ class PlotController:
             kind=kind,
             x=x,
             y=y,
+            values=values,
             style=style,
             automatic_zorder=automatic_zorder,
         )
@@ -190,6 +198,8 @@ class PlotController:
                 artists = list(ax.plot(spec.x, spec.y, **spec.style))
             elif spec.kind == "vertical_lines":
                 artists = [ax.vlines(spec.x, 0, 1, transform=ax.get_xaxis_transform(), **spec.style)]
+            elif spec.kind == "contour":
+                artists = [ax.contour(spec.x, spec.y, spec.values, **spec.style)]
             else:
                 artists = [ax.scatter(spec.x, spec.y, **spec.style)]
         finally:
