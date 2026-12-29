@@ -11,6 +11,8 @@ pip install frxx-view
 ```
 
 For CfRadial files, install `pip install 'frxx-view[pyart]'`.
+For DORADE sweep files (`swp.*`), install `pip install 'frxx-view[dorade]'`.
+The viewer enables the DORADE backend when it can import `dreader`.
 
 ---
 

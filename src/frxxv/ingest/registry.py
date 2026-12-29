@@ -102,6 +102,12 @@ def get_backend(name: str) -> BackendDefinition:
     try:
         backend = _BACKENDS[name]
     except KeyError as error:
+        if name == "dorade":
+            raise ImportError(
+                "DORADE sweeps require an importable dorade-reader. "
+                "Install it with pip install 'frxx-view[dorade]'.",
+                name="dreader",
+            ) from _DORADE_IMPORT_ERROR
         available = ", ".join(available_backends())
         raise ValueError(
             f"Unknown backend {name!r}; available backends: {available}"
@@ -186,10 +192,6 @@ register_file_type(
     "frxxv.ingest.file_types.cfradial:CfradialFile",
 )
 register_file_type(
-    "dorade",
-    "frxxv.ingest.file_types.dorade:DoradeFile",
-)
-register_file_type(
     "pyart",
     "frxxv.ingest.file_types.pyart:PyartFile",
 )
@@ -210,14 +212,21 @@ register_backend(
     detector=_has_files("cfrad.*.nc"),
     auto_priority=10,
 )
-register_backend(
-    "dorade",
-    case_type="directory",
-    file_type="dorade",
-    case_kwargs={"file_globs": ("swp.*",)},
-    detector=_has_files("swp.*"),
-    auto_priority=20,
-)
+_DORADE_IMPORT_ERROR = None
+try:
+    from dreader import DoradeFile as _DoradeReader
+except ImportError as error:
+    _DORADE_IMPORT_ERROR = error
+else:
+    register_file_type("dorade", "frxxv.ingest.file_types.dorade:DoradeFile")
+    register_backend(
+        "dorade",
+        case_type="directory",
+        file_type="dorade",
+        case_kwargs={"file_globs": ("swp.*",)},
+        detector=_has_files("swp.*"),
+        auto_priority=20,
+    )
 register_backend(
     "pyart",
     case_type="directory",

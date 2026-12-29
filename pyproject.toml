@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dorade = ["dorade-reader"]
 pyart = ["arm_pyart"]
 
 [project.scripts]

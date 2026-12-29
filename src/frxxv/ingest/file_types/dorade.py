@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ...file_ingestible import FileIngestible
+from dreader import DoradeFile as DoradeReader
 
-from .dorade_reader import DoradeFile as DoradeReader
+from ..file_ingestible import FileIngestible
 
 
 if TYPE_CHECKING:

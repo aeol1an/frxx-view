@@ -27,7 +27,12 @@ def main(argv=None):
 
     quadmesh.install()
     starting_directory = args.directory.expanduser().resolve()
-    backend = select_backend(starting_directory, args.backend)
+    try:
+        backend = select_backend(starting_directory, args.backend)
+    except ImportError as error:
+        if error.name != "dreader":
+            raise
+        raise SystemExit(str(error)) from None
 
     icon = resources.files("frxxv").joinpath("assets", "frxx_icon.png")
     with resources.as_file(icon) as icon_path:
