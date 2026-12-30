@@ -1,7 +1,7 @@
 """Command catalog for the radar moments window."""
 
-from frxxv.shell import basic_edits, boundary, doppler, frxx_links, mask, prod_nav
-from frxxv.shell.moments import dealias, nav, savefig, vals, write
+from frxxv.shell import basic_edits, boundary, doppler, frxx_links, mask, prod_nav, savefig
+from frxxv.shell.moments import dealias, nav, vals, write
 from frxxv.shell.shell import replot_panels, with_arguments, with_name
 
 

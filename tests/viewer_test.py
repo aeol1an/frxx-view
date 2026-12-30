@@ -702,6 +702,52 @@ def test_native_moment_write_saves_mask(products, windows):
         np.testing.assert_array_equal(reopened.ds["DBZ"].values, np.ones((4, 5)))
 
 
+def test_native_moment_savefig_uses_source_name_with_custom_spacing(products, windows):
+    from frxxv.config import USER_CONFIG
+    from frxxv.shell.savefig import polarGridPlotting
+
+    moment, _ = products
+    state = windows(moment.parent, backend="frxx")
+    window = state.main_window
+    for panel in state.panels:
+        if panel.ax is not None:
+            panel.ax.set(xlim=(-15, 15), ylim=(-15, 15))
+
+    with (
+        patch.object(polarGridPlotting, "azimuthSpiderweb", wraps=polarGridPlotting.azimuthSpiderweb) as spiderweb,
+        patch.object(polarGridPlotting, "rangeRings", wraps=polarGridPlotting.rangeRings) as rings,
+    ):
+        window._run_command(":savefig None 45 5")
+
+    output = moment.parent / USER_CONFIG.user_config["outdir"] / "img" / f"{moment.name}.png"
+    assert output.is_file(), window.shell.output.toPlainText()
+    assert spiderweb.call_args.kwargs["azint"] == 45
+    assert rings.call_args.kwargs["rint"] == 5
+
+
+def test_spectra_savefig_stitches_visible_panels(products, windows):
+    from frxxv.config import USER_CONFIG
+    from frxxv.shell import savefig
+
+    _, spectrum = products
+    state = windows(spectrum.parent, backend="frxx")
+    state.layout = "1x2"
+    window = state.main_window
+    output = spectrum.parent / USER_CONFIG.user_config["outdir"] / "img"
+
+    with patch.object(savefig, "plotFigAsImg", wraps=savefig.plotFigAsImg) as stitch:
+        window._run_command(":savefig None")
+    assert (output / f"{spectrum.name}.png").is_file(), window.shell.output.toPlainText()
+    assert len(stitch.call_args.args[0]) == 2
+    assert stitch.call_args.kwargs == {"marginPx": 1, "srcVertical": True}
+
+    window._run_command(":savefig custom")
+    assert (output / "custom.png").is_file(), window.shell.output.toPlainText()
+    window._run_command(":savefig extra 45")
+    assert "accepts only an optional filename for spectra" in window.shell.output.toPlainText()
+    assert not (output / "extra.png").exists()
+
+
 def test_config_exports_spectra_defaults(app, capsys):
     from frxxv.args import handle_config_action, parse_args
 

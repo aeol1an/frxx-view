@@ -594,11 +594,25 @@ COMMANDS = {
                 '  :savefig [NAME [AZIMUTH_INTERVAL [RANGE_INTERVAL]]]\n'
                 '\n'
                 'Saves the visible panels as a 300 DPI PNG in the configured '
-                'output image directory. NAME defaults to the current file '
-                'name. AZIMUTH_INTERVAL and RANGE_INTERVAL default to 60 and '
-                '3; either grid can be disabled by passing None for its '
-                'interval. Optional arguments are positional, so NAME is '
-                'required when either interval is provided.',
+                'output image directory. Omit NAME or pass None to use the '
+                'current file name. The azimuth and range intervals default '
+                'to 60 degrees and 3 km. Pass None for an interval to disable '
+                'its grid. Example: :savefig None 45 5',
+            ),
+        ),
+    },
+    "Spectra figure export": {
+        "data_window_type": "spectra",
+        "cmds": (
+            (
+                ":savefig",
+                "save visible panels as a PNG",
+                'Usage:\n'
+                '  :savefig [NAME]\n'
+                '\n'
+                'Saves the visible spectra panels as a 300 DPI PNG in the '
+                'configured output image directory. Omit NAME or pass None '
+                'to use the current file name.',
             ),
         ),
     },

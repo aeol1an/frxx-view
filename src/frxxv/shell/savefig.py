@@ -1,4 +1,4 @@
-"""Save the visible moment panels as one publication-ready PNG."""
+"""Save the visible radar panels as one publication-ready PNG."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -8,9 +8,9 @@ from typing import Any
 
 from frxx.viz import plotFigAsImg
 from frxx.viz import polarGridPlotting
-from frxx.viz.plotMoments import updatePPIAxesText
 from frxxv.config import LAYOUTS, USER_CONFIG
 from frxxv.ingest.case_types.directory import Directory
+from frxxv.ingest.case_types.frxx_case import FrxxTrack
 
 
 PANEL_WIDTH_INCHES = 2.5
@@ -24,27 +24,31 @@ DEFAULT_RANGE_INTERVAL = 3.0
 
 def execute(
     app_state,
-    interaction_manager,
+    _interaction_manager,
     shell_output: Any,
     *args: str,
 ):
     """Render the visible panels without modifying their live figures."""
-    if len(args) > 3:
-        shell_output.emit(
-            ":savefig accepts a filename, azimuth interval, and range interval",
-            1,
+    spectra = app_state.type == "spectra"
+    if len(args) > (1 if spectra else 3):
+        message = (
+            ":savefig accepts only an optional filename for spectra"
+            if spectra else
+            ":savefig accepts a filename, azimuth interval, and range interval"
         )
+        shell_output.emit(message, 1)
         return
 
     case = app_state.case
-    if not isinstance(case, Directory):
+    if not isinstance(case, (Directory, FrxxTrack)):
         shell_output.emit(
             ":savefig is not implemented for "
             f"{type(case).__name__} cases",
             1,
         )
         return
-    if case.current_file is None:
+    source = case.current_file
+    if source is None:
         shell_output.emit("No file is currently loaded", 1)
         return
 
@@ -54,9 +58,12 @@ def execute(
         from matplotlib import pyplot as plt
         from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-        filename = _output_filename(args[0] if args else case.current_file.name)
-        azimuth_interval = _azimuth_interval(args[1] if len(args) > 1 else None)
-        range_interval = _range_interval(args[2] if len(args) > 2 else None)
+        name = args[0] if args and args[0] != "None" else source.name
+        filename = _output_filename(name)
+        azimuth_interval = range_interval = None
+        if not spectra:
+            azimuth_interval = _azimuth_interval(args[1] if len(args) > 1 else None)
+            range_interval = _range_interval(args[2] if len(args) > 2 else None)
         filename = _append_sweep_number(filename, app_state.scan_data)
         output_directory = (
             case.directory / USER_CONFIG.user_config["outdir"] / "img"
@@ -93,7 +100,7 @@ def execute(
                     rint=range_interval,
                     lw=GRID_LINE_WIDTH,
                 )
-            updatePPIAxesText(
+            state.updater(
                 fig,
                 ax,
                 plot,

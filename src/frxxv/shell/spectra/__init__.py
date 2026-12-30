@@ -1,6 +1,6 @@
 """Shell commands available in the spectra window."""
 
-from frxxv.shell import boundary, frxx_links, mask, prod_nav
+from frxxv.shell import boundary, frxx_links, mask, prod_nav, savefig
 from frxxv.shell.moments import nav
 from frxxv.shell.shell import replot_panels, with_arguments, with_name
 from frxxv.shell.spectra import dealias, saved_bounds
@@ -69,4 +69,5 @@ COMMANDS = {
     "displaymask": with_arguments(mask.display_mask),
     "terrain": _toggle_terrain,
     "replot": replot_panels,
+    "savefig": with_arguments(savefig.execute),
 }
