@@ -160,6 +160,7 @@ class AppState(WindowState):
             self._layout = USER_CONFIG.user_config["SPECTA_DEFAULT_LAYOUT"]
             self.range_window = RangeWindow(self)
             self.spectra_target: tuple[float, float] | None = None
+            self.spectra_xlim_override: tuple[float, float] | None = None
             self.show_spectra_dealias = False
             self.use_topo = False
             factory = spectra_factory

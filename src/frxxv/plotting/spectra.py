@@ -9,6 +9,15 @@ from frxx.viz.plotSpectra import plotRangeDoppler, setRangeDopplerXlim, updateRa
 from frxxv.plotting.spectral_dealias import occupied_bins, read_folds, unfold_spectra
 
 
+def _velocity_limits(state, nyquist):
+    if state.spectra_xlim_override is not None:
+        return state.spectra_xlim_override
+    if not nyquist:
+        return None
+    edge = nyquist * 1.2 if state.show_spectra_dealias else nyquist
+    return -edge, edge
+
+
 class RangeWindow(QObject):
     limits_changed = Signal()
 
@@ -175,9 +184,15 @@ class RangeWindow(QObject):
 
 def _make_spectra_double_click_handler(panel_state, app_state):
     def handle_double_click(event):
-        if not event.dblclick or event.inaxes is not panel_state.ax:
+        ax = panel_state.ax
+        if not event.dblclick or event.inaxes not in ax.get_shared_x_axes().get_siblings(ax):
             return
-        if event.xdata is None or event.ydata is None:
+        if event.inaxes is ax:
+            x, y = event.xdata, event.ydata
+        else:
+            # The overlaid beam-height axis receives clicks over the spectra.
+            x, y = ax.transData.inverted().transform((event.x, event.y))
+        if x is None or y is None:
             return
         file = app_state.scan_data
         if file is None or panel_state.displayed_data is None:
@@ -188,8 +203,8 @@ def _make_spectra_double_click_handler(panel_state, app_state):
         if rkm.size == 0 or doppler.size == 0:
             return
 
-        i_r = int(np.argmin(np.abs(rkm - event.ydata)))
-        i_v = int(np.argmin(np.abs(doppler - event.xdata)))
+        i_r = int(np.argmin(np.abs(rkm - y)))
+        i_v = int(np.argmin(np.abs(doppler - x)))
         x_center = float(doppler[i_v])
         y_center = float(rkm[i_r])
 
@@ -218,8 +233,8 @@ def _make_spectra_double_click_handler(panel_state, app_state):
         panel_index = app_state.panels.index(panel_state)
         payload = {
             "panel_number": panel_index,
-            "event_x": float(event.xdata),
-            "event_y": float(event.ydata),
+            "event_x": float(x),
+            "event_y": float(y),
             "i_r": i_r,
             "i_v": i_v,
             "r_center": y_center,
@@ -266,7 +281,8 @@ def spectra_factory(panel_state, state, width_inches, height_inches, dpi, window
         width=max(2, width_inches), aspectRatioWH=width_inches / height_inches,
         cmap=resolved.cmap, clims=(resolved.vmin, resolved.vmax, resolved.nticks),
         dpi=dpi, backend=False, useTopo=getattr(state, "use_topo", False),
-        ylim=state.range_window.limits, xlim=(-nyquist, nyquist) if nyquist > 0 else None,
+        ylim=state.range_window.limits,
+        xlim=_velocity_limits(state, nyquist),
     )
     panel_state.fig, panel_state.ax, panel_state.plot, panel_state.cb = fig, ax, plot, cb
     panel_state.grid, panel_state.displayed_data = grid, plotted
@@ -283,23 +299,25 @@ def sync_spectra_xlim(state, panels):
     if file is None:
         return
     nyquist = abs(float(file.va[file.ray]))
-    if not nyquist:
+    limits = _velocity_limits(state, nyquist)
+    if limits is None:
         return
-    n_bins = len(file.doppler)
-    half_bin = nyquist / n_bins
-    left, right = -nyquist, nyquist
-    for panel in panels:
-        centers = panel.spectra_velocity
-        if centers is None or panel.plot is None or len(centers) == n_bins:
-            continue
-        occupied = np.flatnonzero(occupied_bins(panel.plot.get_array()).any(axis=0))
-        if not occupied.size:
-            continue
-        first = panel.first_velocity_bin
-        if first + occupied[0] < 0:
-            left = min(left, float(centers[occupied[0]]) - half_bin)
-        if first + occupied[-1] >= n_bins:
-            right = max(right, float(centers[occupied[-1]]) + half_bin)
+    left, right = limits
+    if state.spectra_xlim_override is None and not state.show_spectra_dealias:
+        n_bins = len(file.doppler)
+        half_bin = nyquist / n_bins
+        for panel in panels:
+            centers = panel.spectra_velocity
+            if centers is None or panel.plot is None or len(centers) == n_bins:
+                continue
+            occupied = np.flatnonzero(occupied_bins(panel.plot.get_array()).any(axis=0))
+            if not occupied.size:
+                continue
+            first = panel.first_velocity_bin
+            if first + occupied[0] < 0:
+                left = min(left, float(centers[occupied[0]]) - half_bin)
+            if first + occupied[-1] >= n_bins:
+                right = max(right, float(centers[occupied[-1]]) + half_bin)
 
     for panel in panels:
         if panel.ax is not None:

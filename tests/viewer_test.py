@@ -417,7 +417,7 @@ def test_spectra_display_unfolds_pixels_and_fits_visible_panels(products, window
     assert clicks[-1]["value"] == 1
 
     window._run_command(":sda")
-    limits(power, -nyquist, nyquist)
+    limits(power, -1.2 * nyquist, 1.2 * nyquist)
     np.testing.assert_array_equal(power.spectra_velocity, velocity)
     np.testing.assert_array_equal(power.displayed_data, source["PSDH"])
     window._run_command(":showdealias")
@@ -439,6 +439,78 @@ def test_spectra_display_unfolds_pixels_and_fits_visible_panels(products, window
     limits(power, left, nyquist)
     state.file_manager.step_radial(1)
     limits(power, -nyquist, nyquist)
+
+
+def test_spectra_xlim_override_and_auto_follow_active_view(products, windows):
+    _, spectrum = products
+    state = windows(spectrum.parent, backend="frxx")
+    window = state.main_window
+    run = window._run_command
+    state.layout = "1x2"
+
+    def check_limits(left, right):
+        for panel in state.panels[:2]:
+            assert panel.ax.get_xlim() == pytest.approx((left, right + 0.125 * (right - left)))
+
+    run(":sda")
+    nyquist = abs(float(state.scan_data.va[state.scan_data.ray]))
+    check_limits(-1.2 * nyquist, 1.2 * nyquist)
+    run(":xlim -10 8")
+    check_limits(-10, 8)
+    run(":xlim 9 8")
+    run(":xlim -inf 8")
+    assert window.shell.output.toPlainText().count("LEFT < RIGHT") == 2
+    check_limits(-10, 8)
+    run(":+a")
+    check_limits(-10, 8)
+
+    run(":xlim auto")
+    assert state.show_spectra_dealias
+    nyquist = abs(float(state.scan_data.va[state.scan_data.ray]))
+    check_limits(-1.2 * nyquist, 1.2 * nyquist)
+    run(":xlim -7 9")
+    run(":sda")
+    check_limits(-7, 9)
+    run(":xlim auto")
+    check_limits(-nyquist, nyquist)
+
+
+def test_spectra_boundary_double_clicks_snap_from_dealias_buffer(products, windows):
+    from matplotlib.backend_bases import MouseEvent
+
+    _, spectrum = products
+    state = windows(spectrum.parent, backend="frxx")
+    window = state.main_window
+    panel = state.panels[0]
+    data = state.scan_data
+    nyquist = abs(float(data.va[data.ray]))
+    first_range, last_range = data.rkm[[1, 3]]
+
+    window._run_command(":sda")
+    window._run_command(":bnd")
+    canvas = panel.fig.canvas
+    canvas.draw()
+
+    def double_click(velocity, distance, *, modifiers=None):
+        x, y = panel.ax.transData.transform((velocity, distance))
+        event = MouseEvent("button_press_event", canvas, x, y, button=1,
+                           dblclick=True, modifiers=modifiers)
+        assert event.inaxes is not panel.ax
+        canvas.callbacks.process(event.name, event)
+
+    for velocity, distance in ((-1.05 * nyquist, first_range), (1.05 * nyquist, first_range),
+                               (1.05 * nyquist, last_range), (-1.05 * nyquist, last_range)):
+        double_click(velocity, distance)
+
+    boundary = window.interactions.get("boundary")
+    assert boundary.points == [
+        (data.doppler[0], first_range), (data.doppler[-1], first_range),
+        (data.doppler[-1], last_range), (data.doppler[0], last_range),
+    ]
+    assert any(line.get_marker() == "o" and line.get_color() == "red" for line in panel.ax.lines)
+    double_click(0, first_range, modifiers={"shift"})
+    assert boundary.closed
+    assert window.interactions.masks.boundary_selection[1:4].all()
 
 
 @pytest.mark.parametrize(("mode", "angle_label"), [("ppi", "AZ=2.00°"), ("rhi", "EL=3.00°")])
@@ -470,6 +542,40 @@ def test_saved_spectra_bounds_round_trip(products, windows, mode, angle_label):
     assert state.spectra_target[0] == 2
     assert state.range_window.limits == saved_limits
     assert state.panels[0].ax.get_ylim() == saved_limits
+
+    loaded = state.scan_data
+    window._run_command(":na 0")
+    state.range_window.set_gate_bounds(0, 4)
+    with patch("frxxv.shell.spectra.saved_bounds.Dataset") as open_dataset:
+        window._run_command(':psb "sample view"')
+    open_dataset.assert_not_called()
+    assert state.scan_data is loaded
+    assert loaded.ray == 2
+    assert state.range_window.limits == saved_limits
+
+
+def test_saved_spectra_bounds_switch_sweeps_without_reopening_file(products, windows):
+    _, spectrum = products
+    source = frxxDataFromFile(spectrum)
+    with source.ds:
+        source.ds = source.ds.isel(sweep=[0, 0]).assign_coords(sweep=[0, 1])
+        source.ds["sweep_number"].data = np.array([0, 1], dtype=np.int32)
+        source.ds["sweep_start_ray_index"].data = np.array([0, 2], dtype=np.int32)
+        source.ds["sweep_end_ray_index"].data = np.array([1, 3], dtype=np.int32)
+        source.save(spectrum)
+
+    state = windows(spectrum.parent, backend="frxx")
+    run = state.main_window._run_command
+    loaded = state.scan_data
+    run(":+")
+    run(":na 1")
+    run(":sb second")
+    run(":-")
+    assert loaded.sweep == 0
+
+    run(":psb second")
+    assert state.scan_data is loaded
+    assert (loaded.sweep, loaded.ray) == (1, 1)
 
 
 def test_spectra_controls_and_paired_navigation(products, windows, monkeypatch):

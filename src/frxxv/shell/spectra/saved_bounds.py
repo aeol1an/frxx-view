@@ -1,6 +1,7 @@
 """Save and restore named spectra views in the native spectra directory."""
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -52,14 +53,17 @@ def _locate(case, name, entry):
     if index is None:
         raise ValueError(f"Spectra file {filename!r} is unavailable in this case")
     sweep, ray, first, last = (entry[field] for field in _INDEX_FIELDS)
-    with Dataset(case.files[index]) as data:
-        if sweep >= len(data.dimensions["sweep"]):
+    path = case.files[index]
+    current = case.data
+    dataset = nullcontext(current.ds) if current is not None and current.filename == path else Dataset(path)
+    with dataset as data:
+        if sweep >= len(data["sweep_start_ray_index"]):
             raise ValueError(f"Sweep index {sweep} is outside {filename}")
         start = int(data["sweep_start_ray_index"][sweep])
         end = int(data["sweep_end_ray_index"][sweep])
         if start + ray > end:
             raise ValueError(f"Ray {ray} is outside sweep index {sweep} in {filename}")
-        if not first <= last < len(data.dimensions["range"]):
+        if not first <= last < len(data["range"]):
             raise ValueError(f"Range gates {first}–{last} are outside {filename}")
         rhi = scan_mode_from_chars(data["sweep_mode"][sweep]) == "rhi"
         angle = float(data["elevation" if rhi else "azimuth"][start + ray])
@@ -125,7 +129,13 @@ def plot(state, _interactions, output, command):
             raise ValueError(f"No saved spectra bounds named {name!r}")
         index, *_ = _locate(state.case, name, entry)
         manager = state.file_manager
-        manager.load_file(index, sweep_index=entry["sweep_index"])
+        sweep = entry["sweep_index"]
+        data = state.scan_data
+        if data is not None and index == state.case.current and data.filename == state.case.current_file:
+            if sweep != data.sweep:
+                manager.navigate(sweep - data.sweep)
+        else:
+            manager.load_file(index, sweep_index=sweep)
         data = state.scan_data
         manager.step_radial(entry["n_az"] - data.ray)
         state.remember_spectra_target(data)

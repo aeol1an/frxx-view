@@ -121,6 +121,16 @@ COMMANDS = {
                   "Usage: :resolvespectra FIELD|DIRECTORY\n"
                   "Open spectra using a field's recipe or a directory relative to the working directory."),),
     },
+    "Spectra display": {
+        "data_window_type": "spectra",
+        "cmds": (
+            (":xlim", "set or reset the shared Doppler velocity limits",
+             "Usage: :xlim LEFT RIGHT or :xlim auto\n"
+             "Set fixed velocity limits in m/s across all spectra panels. "
+             "Use auto to restore the automatic limits for the active view. "
+             "With :sda active, auto uses ±120% of Nyquist."),
+        ),
+    },
     "Saved spectra bounds": {
         "data_window_type": "spectra",
         "cmds": (

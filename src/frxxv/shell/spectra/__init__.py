@@ -1,5 +1,7 @@
 """Shell commands available in the spectra window."""
 
+from math import isfinite
+
 from frxxv.shell import boundary, frxx_links, mask, prod_nav, savefig
 from frxxv.shell.moments import nav
 from frxxv.shell.shell import replot_panels, with_arguments, with_name
@@ -53,6 +55,22 @@ def _toggle_terrain(app_state, _interaction_manager, shell_output, command):
     shell_output.emit(f"Terrain {status}", 0)
 
 
+def _set_xlim(app_state, _interaction_manager, shell_output, *args):
+    if len(args) == 1 and args[0].casefold() == "auto":
+        limits = None
+    else:
+        try:
+            left, right = map(float, args)
+            if not (isfinite(left) and isfinite(right) and left < right):
+                raise ValueError
+        except ValueError:
+            shell_output.emit(":xlim requires auto or two finite bounds with LEFT < RIGHT", 1)
+            return
+        limits = left, right
+    app_state.spectra_xlim_override = limits
+    app_state.main_window.panel_grid.sync_spectra_xlim()
+
+
 COMMANDS = {
     "resolvemoments": with_arguments(frxx_links.resolve, "moments"),
     "+": with_arguments(nav.execute, 1),
@@ -68,6 +86,7 @@ COMMANDS = {
     **dict.fromkeys(("plotsavedbounds", "psb"), saved_bounds.plot),
     "displaymask": with_arguments(mask.display_mask),
     "terrain": _toggle_terrain,
+    "xlim": with_arguments(_set_xlim),
     "replot": replot_panels,
     "savefig": with_arguments(savefig.execute),
 }
